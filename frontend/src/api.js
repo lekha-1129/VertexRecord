@@ -1,0 +1,28 @@
+import axios from "axios";
+
+export const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || "http://localhost:8000/api" });
+
+api.interceptors.request.use((cfg) => {
+  const t = localStorage.getItem("vc_token");
+  if (t) cfg.headers.Authorization = `Bearer ${t}`;
+  return cfg;
+});
+
+api.interceptors.response.use(
+  (r) => r,
+  (err) => {
+    if (err.response?.status === 401 && localStorage.getItem("vc_token")) {
+      localStorage.removeItem("vc_token");
+      window.location.href = "/login";
+    }
+    return Promise.reject(err);
+  }
+);
+
+export const errMsg = (e) => {
+  if (!e.response) return "Cannot reach the server. Check your connection and try again.";
+  const d = e.response.data?.detail;
+  if (typeof d === "string") return d;
+  if (Array.isArray(d)) return d.map((x) => x.msg.replace("Value error, ", "")).join(". ");
+  return "Something went wrong. Please try again.";
+};

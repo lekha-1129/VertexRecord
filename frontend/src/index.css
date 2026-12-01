@@ -1,0 +1,7 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body { @apply bg-ink-950 text-slate-100 antialiased font-sans; }
+.glass { @apply bg-white/[0.04] backdrop-blur-xl border border-white/10 rounded-3xl shadow-2xl shadow-black/30; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

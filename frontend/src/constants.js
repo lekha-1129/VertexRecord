@@ -1,0 +1,24 @@
+// bitrate in bits per second, tuned per resolution at 30 fps
+export const QUALITIES = [
+  { id: "144p", label: "144p", w: 256, h: 144, bitrate: 150_000, tag: "Tiny file" },
+  { id: "240p", label: "240p", w: 426, h: 240, bitrate: 400_000, tag: "Very low" },
+  { id: "480p", label: "480p", w: 854, h: 480, bitrate: 1_000_000, tag: "Standard" },
+  { id: "720p", label: "720p", w: 1280, h: 720, bitrate: 2_500_000, tag: "HD" },
+  { id: "1080p", label: "1080p", w: 1920, h: 1080, bitrate: 5_000_000, tag: "Full HD" },
+  { id: "2k", label: "2K", w: 2560, h: 1440, bitrate: 10_000_000, tag: "QHD" },
+  { id: "4k", label: "4K", w: 3840, h: 2160, bitrate: 20_000_000, tag: "Ultra HD" },
+];
+
+export const fmtDuration = (s) => {
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const p = (n) => String(n).padStart(2, "0");
+  return h ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
+};
+
+export const fmtBytes = (b) => {
+  if (b < 1024) return `${b} B`;
+  const u = ["KB", "MB", "GB"];
+  let i = -1;
+  do { b /= 1024; i++; } while (b >= 1024 && i < 2);
+  return `${b.toFixed(1)} ${u[i]}`;
+};
