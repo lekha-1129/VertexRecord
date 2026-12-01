@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import toast from "react-hot-toast";
 import { Circle, Download, Monitor, Pause, Play, Save, Square, Trash2, Volume2, VolumeX } from "lucide-react";
 import { api, errMsg } from "../api";
+import { supabase } from "../supabase";
 import { QUALITIES, fmtBytes, fmtDuration } from "../constants";
 import { Button } from "./ui";
 
@@ -131,7 +132,36 @@ export default function Recorder({ onSaved }) {
     fd.append("file", result.blob, "recording.webm");
     setProgress(0);
     try {
-      await api.post("/recordings", fd, { timeout: 0, onUploadProgress: (e) => setProgress(Math.round((e.loaded * 100) / (e.total || result.blob.size))) });
+      if (supabase) {
+        const { data: { user }, error: authErr } = await supabase.auth.getUser();
+        if (authErr || !user) throw new Error("Please log in again");
+        const fileName = `recording_${Date.now()}.webm`;
+        const storagePath = `${user.id}/${fileName}`;
+        const { error: uploadErr } = await supabase.storage
+          .from("recordings")
+          .upload(storagePath, result.blob, { contentType: result.blob.type || "video/webm" });
+        if (uploadErr) throw uploadErr;
+        setProgress(80);
+        const { error: dbErr } = await supabase.from("recordings").insert({
+          user_id: user.id,
+          title: t,
+          quality: result.quality,
+          width: result.width,
+          height: result.height,
+          fps: 30,
+          format: "webm",
+          duration_seconds: Math.round(result.duration),
+          size_bytes: result.blob.size,
+          mime_type: result.blob.type || "video/webm",
+          file_name: fileName,
+          storage_path: storagePath,
+          is_backed_up: true,
+        });
+        if (dbErr) throw dbErr;
+        setProgress(100);
+      } else {
+        await api.post("/recordings", fd, { timeout: 0, onUploadProgress: (e) => setProgress(Math.round((e.loaded * 100) / (e.total || result.blob.size))) });
+      }
       toast.success("Saved to your library");
       discard();
       onSaved();

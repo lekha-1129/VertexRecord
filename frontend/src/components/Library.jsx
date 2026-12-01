@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import toast from "react-hot-toast";
 import { Clapperboard, Download, Loader2, Play, Trash2, X } from "lucide-react";
 import { api, errMsg } from "../api";
+import { supabase } from "../supabase";
 import { fmtBytes, fmtDuration } from "../constants";
 import { Button } from "./ui";
 
@@ -31,32 +32,47 @@ export default function Library({ refreshKey }) {
   const [busy, setBusy] = useState(null);
 
   const load = useCallback(async () => {
-    try { setItems((await api.get("/recordings")).data); }
-    catch (e) { toast.error(errMsg(e)); setItems([]); }
+    try {
+      if (supabase) {
+        const { data, error } = await supabase.from("recordings").select("*").order("created_at", { ascending: false });
+        if (error) throw error;
+        setItems(data || []);
+      } else {
+        setItems((await api.get("/recordings")).data);
+      }
+    } catch (e) { toast.error(e.message || errMsg(e)); setItems([]); }
   }, []);
   useEffect(() => { load(); }, [load, refreshKey]);
   useEffect(() => () => player && URL.revokeObjectURL(player.url), [player]);
 
-  const fetchBlob = async (id) => (await api.get(`/recordings/${id}/file`, { responseType: "blob", timeout: 0 })).data;
+  const fetchBlob = async (rec) => {
+    if (supabase) {
+      if (!rec.storage_path) throw new Error("No cloud recording file found for this entry");
+      const { data, error } = await supabase.storage.from("recordings").download(rec.storage_path);
+      if (error) throw error;
+      return data;
+    }
+    return (await api.get(`/recordings/${rec.id}/file`, { responseType: "blob", timeout: 0 })).data;
+  };
 
   const play = async (rec) => {
     setBusy(rec.id);
-    try { setPlayer({ rec, url: URL.createObjectURL(await fetchBlob(rec.id)) }); }
-    catch (e) { toast.error(errMsg(e)); }
+    try { setPlayer({ rec, url: URL.createObjectURL(await fetchBlob(rec)) }); }
+    catch (e) { toast.error(e.message || errMsg(e)); }
     finally { setBusy(null); }
   };
 
   const download = async (rec) => {
     setBusy(rec.id);
     try {
-      const url = URL.createObjectURL(await fetchBlob(rec.id));
+      const url = URL.createObjectURL(await fetchBlob(rec));
       const a = document.createElement("a");
       a.href = url;
       a.download = `${rec.title.replace(/[^\w\- ]+/g, "") || "recording"}.webm`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
       toast.success("Download started");
-    } catch (e) { toast.error(errMsg(e)); }
+    } catch (e) { toast.error(e.message || errMsg(e)); }
     finally { setBusy(null); }
   };
 
@@ -64,11 +80,19 @@ export default function Library({ refreshKey }) {
     const rec = confirm;
     setBusy(rec.id);
     try {
-      await api.delete(`/recordings/${rec.id}`);
+      if (supabase) {
+        if (rec.storage_path) {
+          await supabase.storage.from("recordings").remove([rec.storage_path]);
+        }
+        const { error } = await supabase.from("recordings").delete().eq("id", rec.id);
+        if (error) throw error;
+      } else {
+        await api.delete(`/recordings/${rec.id}`);
+      }
       setItems((l) => l.filter((x) => x.id !== rec.id));
       toast.success("Recording deleted");
       setConfirm(null);
-    } catch (e) { toast.error(errMsg(e)); }
+    } catch (e) { toast.error(e.message || errMsg(e)); }
     finally { setBusy(null); }
   };
 
