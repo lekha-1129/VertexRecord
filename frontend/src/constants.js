@@ -9,6 +9,21 @@ export const QUALITIES = [
   { id: "4k", label: "4K", w: 3840, h: 2160, bitrate: 20_000_000, tag: "Ultra HD" },
 ];
 
+// Recording frame rate options. 30 FPS is the default and the only rate the
+// legacy pipeline guaranteed. Higher rates are attempted where the browser /
+// display / capture pipeline can sustain them; 120 FPS is experimental.
+export const FPS_OPTIONS = [
+  { id: "15", fps: 15, label: "15", tag: "Low" },
+  { id: "30", fps: 30, label: "30", tag: "Standard" },
+  { id: "60", fps: 60, label: "60", tag: "Smooth" },
+  { id: "120", fps: 120, label: "120", tag: "Ultra · experimental", experimental: true },
+];
+
+export const fpsLabel = (fpsId) => {
+  const o = FPS_OPTIONS.find((f) => f.id === fpsId);
+  return o ? o.label : "30";
+};
+
 export const fmtDuration = (s) => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
   const p = (n) => String(n).padStart(2, "0");
