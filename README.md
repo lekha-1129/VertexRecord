@@ -2,7 +2,14 @@
 
 React + Tailwind frontend, FastAPI backend, PostgreSQL database.
 
-## Run it
+## Quick Start (One Command)
+
+- **Windows PowerShell:** `.\start-dev.ps1`
+- **macOS / Linux:** `./start-dev.sh`
+
+Both scripts create local `.env` files from `.env.example` if missing, install missing dependencies, and start the FastAPI backend (`http://127.0.0.1:8000`) and Vite frontend (`http://localhost:5173`).
+
+## Manual Setup
 
 1. Database: `docker compose up -d` (or point `DATABASE_URL` at your own PostgreSQL).
 2. Backend:
