@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import toast from "react-hot-toast";
-import { Clapperboard, Download, Loader2, Play, Trash2, X } from "lucide-react";
+import { Clapperboard, Download, Loader2, Play, Scissors, Trash2, X } from "lucide-react";
 import { api, errMsg } from "../api";
 import { supabase } from "../supabase";
 import { fmtBytes, fmtDuration } from "../constants";
@@ -25,7 +25,7 @@ function Modal({ children, onClose }) {
   );
 }
 
-export default function Library({ refreshKey }) {
+export default function Library({ refreshKey, onEditRecording }) {
   const [items, setItems] = useState(null);
   const [player, setPlayer] = useState(null);
   const [confirm, setConfirm] = useState(null);
@@ -62,13 +62,32 @@ export default function Library({ refreshKey }) {
     finally { setBusy(null); }
   };
 
+  const edit = async (rec) => {
+    setBusy(rec.id);
+    try {
+      const blob = await fetchBlob(rec);
+      onEditRecording?.({
+        blob,
+        duration: rec.duration_seconds || 1,
+        width: rec.width || 0,
+        height: rec.height || 0,
+        quality: rec.quality || "720p",
+        fps: rec.fps || 30,
+        title: rec.title,
+      });
+    } catch (e) { toast.error(e.message || errMsg(e)); }
+    finally { setBusy(null); }
+  };
+
   const download = async (rec) => {
     setBusy(rec.id);
     try {
-      const url = URL.createObjectURL(await fetchBlob(rec));
+      const blob = await fetchBlob(rec);
+      const url = URL.createObjectURL(blob);
+      const ext = rec.format === "mp4" || rec.mime_type?.includes("mp4") || blob.type?.includes("mp4") ? "mp4" : "webm";
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${rec.title.replace(/[^\w\- ]+/g, "") || "recording"}.webm`;
+      a.download = `${rec.title.replace(/[^\w\- ]+/g, "") || "recording"}.${ext}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
       toast.success("Download started");
@@ -127,6 +146,9 @@ export default function Library({ refreshKey }) {
               </p>
               <div className="mt-auto flex gap-2">
                 <Button className="flex-1 !py-2.5" onClick={() => play(r)} disabled={busy === r.id} loading={busy === r.id}><Play size={15} /> Play</Button>
+                {onEditRecording && (
+                  <Button variant="ghost" className="!px-3.5 !py-2.5" aria-label="Edit" title="Edit recording" onClick={() => edit(r)} disabled={busy === r.id}><Scissors size={16} /></Button>
+                )}
                 <Button variant="ghost" className="!px-3.5 !py-2.5" aria-label="Download" onClick={() => download(r)} disabled={busy === r.id}><Download size={16} /></Button>
                 <Button variant="ghost" className="!px-3.5 !py-2.5 hover:!bg-rose-500/20" aria-label="Delete" onClick={() => setConfirm(r)} disabled={busy === r.id}><Trash2 size={16} /></Button>
               </div>

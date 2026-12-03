@@ -4,11 +4,13 @@ import { LogOut } from "lucide-react";
 import { Logo } from "../components/ui";
 import Recorder from "../components/Recorder";
 import Library from "../components/Library";
+import VideoEditor from "../components/editor/VideoEditor";
 import { useAuth } from "../AuthContext";
 
 export default function Dashboard() {
   const { user, logout } = useAuth();
   const [refreshKey, setRefreshKey] = useState(0);
+  const [libraryEditRec, setLibraryEditRec] = useState(null);
   return (
     <div className="relative min-h-screen">
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
@@ -31,8 +33,18 @@ export default function Dashboard() {
           <h1 className="text-3xl font-extrabold tracking-tight">Hi, {user.full_name.split(" ")[0]}</h1>
           <p className="mt-1 text-slate-400">Record in the quality you need. Recordings stay in the app until you download them.</p>
         </div>
-        <Recorder onSaved={() => setRefreshKey((k) => k + 1)} />
-        <Library refreshKey={refreshKey} />
+        {libraryEditRec ? (
+          <VideoEditor
+            recording={libraryEditRec}
+            onBack={() => setLibraryEditRec(null)}
+            onSavedToLibrary={() => setRefreshKey((k) => k + 1)}
+          />
+        ) : (
+          <>
+            <Recorder onSaved={() => setRefreshKey((k) => k + 1)} />
+            <Library refreshKey={refreshKey} onEditRecording={setLibraryEditRec} />
+          </>
+        )}
       </motion.main>
     </div>
   );

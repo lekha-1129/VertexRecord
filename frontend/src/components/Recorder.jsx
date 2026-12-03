@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import toast from "react-hot-toast";
-import { Circle, Download, Monitor, Pause, Play, Save, Square, Trash2, Volume2, VolumeX } from "lucide-react";
-import { api, errMsg } from "../api";
-import { supabase } from "../supabase";
+import { Circle, Download, Monitor, Pause, Play, Save, Scissors, Square, Trash2, Volume2, VolumeX } from "lucide-react";
+import { errMsg } from "../api";
 import { QUALITIES, FPS_OPTIONS, fmtBytes, fmtDuration } from "../constants";
+import { saveRecordingToCloud } from "../utils/saveRecording";
+import VideoEditor from "./editor/VideoEditor";
 import { Button } from "./ui";
 
 const pickMime = () =>
@@ -156,50 +157,24 @@ export default function Recorder({ onSaved }) {
     const t = title.trim().replace(/\s+/g, " ");
     if (!t) return setTitleErr("Give your recording a title");
     if (t.length > 100) return setTitleErr("Title can be at most 100 characters");
-    const fd = new FormData();
-    fd.append("title", t);
-    fd.append("quality", result.quality);
-    fd.append("duration", Math.round(result.duration));
-    fd.append("width", result.width);
-    fd.append("height", result.height);
-    fd.append("file", result.blob, "recording.webm");
     setProgress(0);
     try {
-      if (supabase) {
-        const { data: { user }, error: authErr } = await supabase.auth.getUser();
-        if (authErr || !user) throw new Error("Please log in again");
-        const fileName = `recording_${Date.now()}.webm`;
-        const storagePath = `${user.id}/${fileName}`;
-        const { error: uploadErr } = await supabase.storage
-          .from("recordings")
-          .upload(storagePath, result.blob, { contentType: result.blob.type || "video/webm" });
-        if (uploadErr) throw uploadErr;
-        setProgress(80);
-        const { error: dbErr } = await supabase.from("recordings").insert({
-          user_id: user.id,
-          title: t,
-          quality: result.quality,
-          width: result.width,
-          height: result.height,
-          fps: result.fps || 30,
-          format: "webm",
-          duration_seconds: Math.round(result.duration),
-          size_bytes: result.blob.size,
-          mime_type: result.blob.type || "video/webm",
-          file_name: fileName,
-          storage_path: storagePath,
-          is_backed_up: true,
-        });
-        if (dbErr) throw dbErr;
-        setProgress(100);
-      } else {
-        await api.post("/recordings", fd, { timeout: 0, onUploadProgress: (e) => setProgress(Math.round((e.loaded * 100) / (e.total || result.blob.size))) });
-      }
+      await saveRecordingToCloud({
+        blob: result.blob,
+        title: t,
+        quality: result.quality,
+        duration: result.duration,
+        width: result.width,
+        height: result.height,
+        fps: result.fps || 30,
+        format: "webm",
+        onProgress: setProgress,
+      });
       toast.success("Saved to your library");
       discard();
       onSaved();
     } catch (e) {
-      toast.error(errMsg(e));
+      toast.error(e.message || errMsg(e));
     } finally {
       setProgress(null);
     }
@@ -213,6 +188,16 @@ export default function Recorder({ onSaved }) {
   };
 
   const live = phase === "recording" || phase === "paused";
+
+  if (phase === "editing" && result) {
+    return (
+      <VideoEditor
+        recording={{ ...result, title }}
+        onBack={() => setPhase("review")}
+        onSavedToLibrary={onSaved}
+      />
+    );
+  }
 
   return (
     <section className="glass relative overflow-hidden p-6 sm:p-8">
@@ -314,8 +299,9 @@ export default function Recorder({ onSaved }) {
                 </div>
               )}
               <div className="mt-auto flex flex-wrap gap-3">
-                <Button onClick={save} loading={progress !== null}><Save size={16} /> Save to library</Button>
-                <Button variant="ghost" onClick={downloadLocal} disabled={progress !== null}><Download size={16} /> Download</Button>
+                <Button onClick={() => setPhase("editing")} disabled={progress !== null}><Scissors size={16} /> Edit Recording</Button>
+                <Button variant="ghost" onClick={downloadLocal} disabled={progress !== null}><Download size={16} /> Download Original</Button>
+                <Button variant="ghost" onClick={save} loading={progress !== null}><Save size={16} /> Save Original</Button>
                 <Button variant="ghost" onClick={() => window.confirm("Discard this recording? It hasn't been saved.") && discard()} disabled={progress !== null}>
                   <Trash2 size={16} /> Discard
                 </Button>
