@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>VertexRecord Floating Toolbar</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background: #0f172a;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      height: 100vh;
+      width: 100vw;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+    }
+    .pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      width: 100%;
+      height: 100%;
+      background: #0f172a;
+      color: #fff;
+      user-select: none;
+      white-space: nowrap;
+    }
+    .drag { -webkit-app-region: drag; cursor: grab; color: #94a3b8; font-size: 13px; padding: 2px 4px; }
+    .dot { width: 9px; height: 9px; border-radius: 999px; background: #f43f5e; box-shadow: 0 0 8px rgba(244,63,94,.85); }
+    .dot.paused { background: #fbbf24; box-shadow: none; }
+    .timer { font-family: monospace; font-size: 12px; font-weight: 700; min-width: 42px; }
+    .controls { display: none; align-items: center; gap: 6px; border-left: 1px solid rgba(255,255,255,0.14); padding-left: 8px; -webkit-app-region: no-drag; }
+    .pill.expanded .controls { display: flex; }
+    button {
+      border: 0; border-radius: 999px; padding: 5px 10px; font-size: 11px; font-weight: 600;
+      color: #fff; background: rgba(255,255,255,0.14); cursor: pointer; transition: background .15s;
+    }
+    button:hover { background: rgba(255,255,255,0.26); }
+    .btn-save { background: rgba(99,102,241,0.45); color: #e0e7ff; }
+    .btn-end { background: #f43f5e; }
+    .btn-end:hover { background: #e11d48; }
+  </style>
+</head>
+<body>
+  <div id="pill" class="pill">
+    <span class="drag" title="Drag toolbar">⋮⋮</span>
+    <span id="dot" class="dot"></span>
+    <span id="timer" class="timer">00:00</span>
+    <div class="controls">
+      <button id="pauseBtn">Pause</button>
+      <button id="saveBtn" class="btn-save">Save Now</button>
+      <button id="shotBtn">Snap</button>
+      <button id="camBtn">Cam</button>
+      <button id="endBtn" class="btn-end">End</button>
+    </div>
+  </div>
+  <script>
+    const { ipcRenderer } = require("electron");
+    const pill = document.getElementById("pill");
+    const dot = document.getElementById("dot");
+    const timer = document.getElementById("timer");
+    const pauseBtn = document.getElementById("pauseBtn");
+    const camBtn = document.getElementById("camBtn");
+    let timerId = null;
+
+    pill.addEventListener("mouseenter", () => {
+      clearTimeout(timerId);
+      pill.classList.add("expanded");
+      ipcRenderer.send("resize-toolbar", true);
+    });
+    pill.addEventListener("mouseleave", () => {
+      timerId = setTimeout(() => {
+        pill.classList.remove("expanded");
+        ipcRenderer.send("resize-toolbar", false);
+      }, 260);
+    });
+
+    pauseBtn.onclick = () => ipcRenderer.send("toolbar-command", "toggle_pause");
+    document.getElementById("saveBtn").onclick = () => ipcRenderer.send("toolbar-command", "save_till_now");
+    document.getElementById("shotBtn").onclick = () => ipcRenderer.send("toolbar-command", "screenshot");
+    camBtn.onclick = () => ipcRenderer.send("toolbar-command", "toggle_camera");
+    document.getElementById("endBtn").onclick = () => ipcRenderer.send("toolbar-command", "stop");
+
+    ipcRenderer.on("recorder-state", (_e, s) => {
+      timer.textContent = s.elapsedText || "00:00";
+      dot.classList.toggle("paused", s.phase === "paused");
+      pauseBtn.textContent = s.phase === "paused" ? "Resume" : "Pause";
+      camBtn.style.display = s.cameraEnabled ? "inline-block" : "none";
+      camBtn.textContent = s.cameraVisible ? "Cam On" : "Cam Off";
+    });
+  </script>
+</body>
+</html>

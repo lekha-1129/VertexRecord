@@ -3,6 +3,12 @@ import { AnimatePresence, motion } from "framer-motion";
 import toast from "react-hot-toast";
 import { Circle, Download, Monitor, Pause, Play, Save, Scissors, Square, Trash2, Volume2, VolumeX } from "lucide-react";
 import { errMsg } from "../api";
+import NotificationHidingSetting from "./NotificationHidingSetting";
+import FloatingToolbar from "./FloatingToolbar";
+import WebcamSettings from "./WebcamSettings";
+import { createComposedStream } from "../utils/compositionPipeline";
+import { isDocumentPipSupported, openPipToolbar } from "../utils/pipToolbar";
+import { connectCompanionBridge } from "../utils/companionBridge";
 import { QUALITIES, FPS_OPTIONS, fmtBytes, fmtDuration } from "../constants";
 import { saveRecordingToCloud } from "../utils/saveRecording";
 import VideoEditor from "./editor/VideoEditor";
@@ -13,6 +19,27 @@ const pickMime = () =>
 
 export default function Recorder({ onSaved }) {
   const [phase, setPhase] = useState("idle"); // idle | countdown | recording | paused | review
+  const [filterNotifications, setFilterNotifications] = useState(false);
+  const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [cameraStream, setCameraStream] = useState(null);
+  const [cameraConfig, setCameraConfig] = useState({
+    visible: true,
+    shape: "circle",
+    xRatio: 0.8,
+    yRatio: 0.74,
+    sizeRatio: 0.16,
+    borderWidth: 3,
+    borderColor: "#6366f1",
+    shadow: true,
+  });
+  const [savingSnapshot, setSavingSnapshot] = useState(false);
+  const [companionConnected, setCompanionConnected] = useState(false);
+  const pipelineRef = useRef(null);
+  const pipRef = useRef(null);
+  const companionRef = useRef(null);
+  const startedAtRef = useRef(0);
+  const pausedMsRef = useRef(0);
+  const pauseStartRef = useRef(0);
   const [qualityId, setQualityId] = useState("720p");
   const [fpsId, setFpsId] = useState("30");
   const [audio, setAudio] = useState(true);
@@ -36,6 +63,11 @@ export default function Recorder({ onSaved }) {
 
   const cleanup = useCallback(() => {
     clearInterval(timerRef.current);
+    pipelineRef.current?.cleanup();
+    pipelineRef.current = null;
+    pipRef.current?.close();
+    pipRef.current = null;
+    companionRef.current?.sendState({ active: false });
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     recRef.current = null;
@@ -77,10 +109,19 @@ export default function Recorder({ onSaved }) {
     };
     rec.onerror = () => { toast.error("Recording failed unexpectedly."); stop(); };
     recRef.current = rec;
+    startedAtRef.current = Date.now();
+    pausedMsRef.current = 0;
+    pauseStartRef.current = 0;
     rec.start(1000);
     timerRef.current = setInterval(() => {
-      if (rec.state === "recording") { elapsedRef.current += 1; setElapsed(elapsedRef.current); }
-    }, 1000);
+      if (rec.state === "recording") {
+        const secs = Math.floor((Date.now() - startedAtRef.current - pausedMsRef.current) / 1000);
+        if (secs !== elapsedRef.current) {
+          elapsedRef.current = secs;
+          setElapsed(secs);
+        }
+      }
+    }, 500);
     setPhase("recording");
   };
 
@@ -137,15 +178,165 @@ export default function Recorder({ onSaved }) {
       await new Promise((r) => setTimeout(r, 1000));
       if (cancelRef.current) return;
     }
-    begin(stream, quality, settings, requestedFps);
+    let recordStream = stream;
+    if (filterNotifications || cameraEnabled) {
+      const composed = createComposedStream({
+        screenStream: stream,
+        webcamStream: cameraEnabled ? cameraStream : null,
+        fps: requestedFps,
+        filterNotifications,
+        initialCameraConfig: cameraConfig,
+      });
+      if (composed.supported) {
+        recordStream = composed.stream;
+        pipelineRef.current = composed;
+      } else {
+        toast.error("Canvas composition is not supported in this browser.");
+      }
+    }
+    begin(recordStream, quality, settings, requestedFps);
   };
 
-  const togglePause = () => {
+  const togglePause = useCallback(() => {
     const rec = recRef.current;
     if (!rec) return;
-    if (rec.state === "recording") { rec.pause(); setPhase("paused"); }
-    else if (rec.state === "paused") { rec.resume(); setPhase("recording"); }
+    if (rec.state === "recording") {
+      pauseStartRef.current = Date.now();
+      rec.pause();
+      setPhase("paused");
+    } else if (rec.state === "paused") {
+      if (pauseStartRef.current) pausedMsRef.current += Date.now() - pauseStartRef.current;
+      pauseStartRef.current = 0;
+      rec.resume();
+      setPhase("recording");
+    }
+  }, []);
+
+  const saveTillThisPoint = useCallback(async () => {
+    const rec = recRef.current;
+    if (!rec) return;
+    setSavingSnapshot(true);
+    try {
+      // Flush any buffered media chunk asynchronously without stopping MediaRecorder
+      if (rec.state === "recording" && typeof rec.requestData === "function") {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 400);
+          const onData = () => { clearTimeout(timer); rec.removeEventListener("dataavailable", onData); resolve(); };
+          rec.addEventListener("dataavailable", onData, { once: true });
+          try { rec.requestData(); } catch { clearTimeout(timer); resolve(); }
+        });
+      }
+      if (!chunksRef.current.length) {
+        toast.error("No recorded chunks available yet. Wait a moment and try again.");
+        return;
+      }
+      const snapshotBlob = new Blob([...chunksRef.current], { type: rec.mimeType || "video/webm" });
+      await saveRecordingToCloud({
+        blob: snapshotBlob,
+        title: `Snapshot ${new Date().toLocaleTimeString()}`,
+        quality: quality.id,
+        duration: Math.max(1, elapsedRef.current),
+        width: actual?.w || quality.w,
+        height: actual?.h || quality.h,
+        fps: actual?.fps || fps,
+        format: "webm",
+      });
+      toast.success("Saved recording up to this point!");
+      onSaved?.();
+    } catch (e) {
+      toast.error(e?.message || "Failed to save snapshot");
+    } finally {
+      setSavingSnapshot(false);
+    }
+  }, [quality, actual, fps, onSaved]);
+
+  const takeScreenshot = async () => {
+    let dataUrl = pipelineRef.current?.captureScreenshot?.();
+    if (!dataUrl && streamRef.current) {
+      const track = streamRef.current.getVideoTracks()[0];
+      if (track) {
+        const video = document.createElement("video");
+        video.srcObject = new MediaStream([track]);
+        video.muted = true;
+        await video.play().catch(() => {});
+        const c = document.createElement("canvas");
+        c.width = video.videoWidth || 1280;
+        c.height = video.videoHeight || 720;
+        c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+        dataUrl = c.toDataURL("image/png");
+        video.pause();
+        video.srcObject = null;
+      }
+    }
+    if (!dataUrl) {
+      toast.error("Could not capture screenshot");
+      return;
+    }
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = `VertexRecord_${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+    a.click();
+    toast.success("Screenshot saved (PNG)");
   };
+
+  const toggleCameraVisible = useCallback(() => {
+    setCameraConfig((prev) => {
+      const next = { ...prev, visible: !prev.visible };
+      pipelineRef.current?.updateCameraConfig(next);
+      return next;
+    });
+  }, []);
+
+  const openPip = useCallback(async () => {
+    try {
+      pipRef.current?.close();
+      pipRef.current = await openPipToolbar({
+        phase,
+        elapsedText: fmtDuration(elapsedRef.current),
+        cameraEnabled,
+        cameraVisible: cameraConfig.visible,
+        onTogglePause: togglePause,
+        onSaveTillNow: saveTillThisPoint,
+        onScreenshot: takeScreenshot,
+        onToggleCameraVisible: toggleCameraVisible,
+        onEndRecording: stop,
+      });
+    } catch (e) {
+      toast.error(e?.message || "Could not open floating window");
+    }
+  }, [phase, cameraEnabled, cameraConfig.visible, togglePause, saveTillThisPoint, toggleCameraVisible, stop]);
+
+  // Connect to optional Electron Desktop Companion + keep PiP & Companion synced
+  const actionsRef = useRef({});
+  actionsRef.current = { togglePause, saveTillThisPoint, takeScreenshot, toggleCameraVisible, stop };
+
+  useEffect(() => {
+    const bridge = connectCompanionBridge({
+      onStatusChange: setCompanionConnected,
+      onCommand: (action) => {
+        if (action === "toggle_pause") actionsRef.current.togglePause?.();
+        else if (action === "save_till_now") actionsRef.current.saveTillThisPoint?.();
+        else if (action === "screenshot") actionsRef.current.takeScreenshot?.();
+        else if (action === "toggle_camera") actionsRef.current.toggleCameraVisible?.();
+        else if (action === "stop") actionsRef.current.stop?.();
+      },
+    });
+    companionRef.current = bridge;
+    return () => bridge.close();
+  }, []);
+
+  useEffect(() => {
+    const isLive = phase === "recording" || phase === "paused";
+    const payload = {
+      active: isLive,
+      phase,
+      elapsedText: fmtDuration(elapsed),
+      cameraEnabled,
+      cameraVisible: cameraConfig.visible,
+    };
+    companionRef.current?.sendState(payload);
+    pipRef.current?.update(payload);
+  }, [phase, elapsed, cameraEnabled, cameraConfig.visible]);
 
   const discard = () => {
     if (result) URL.revokeObjectURL(result.url);
@@ -246,6 +437,22 @@ export default function Recorder({ onSaved }) {
               {fpsOption?.experimental && " 120 FPS is experimental: actual rate depends on your display and may drop frames."}
             </motion.p>
 
+            <NotificationHidingSetting onChange={setFilterNotifications} />
+            <WebcamSettings
+              enabled={cameraEnabled}
+              onToggleEnabled={setCameraEnabled}
+              stream={cameraStream}
+              onStreamChange={(s) => {
+                setCameraStream(s);
+                pipelineRef.current?.setWebcamStream(s);
+              }}
+              config={cameraConfig}
+              onConfigChange={(next) => {
+                setCameraConfig(next);
+                pipelineRef.current?.updateCameraConfig(next);
+              }}
+            />
+
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <Button onClick={start} disabled={phase === "countdown"}><Monitor size={18} /> Choose screen and record</Button>
               <button type="button" onClick={() => setAudio(!audio)} aria-pressed={audio}
@@ -257,7 +464,24 @@ export default function Recorder({ onSaved }) {
         )}
 
         {live && (
-          <motion.div key="live" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} className="flex flex-col items-center py-6 text-center">
+          <>
+            <FloatingToolbar
+              phase={phase}
+              elapsed={elapsed}
+              fmtDuration={fmtDuration}
+              savingSnapshot={savingSnapshot}
+              cameraEnabled={cameraEnabled}
+              cameraVisible={cameraConfig.visible}
+              companionConnected={companionConnected}
+              pipSupported={isDocumentPipSupported()}
+              onOpenPip={openPip}
+              onTogglePause={togglePause}
+              onSaveTillNow={saveTillThisPoint}
+              onScreenshot={takeScreenshot}
+              onToggleCameraVisible={toggleCameraVisible}
+              onEndRecording={stop}
+            />
+            <motion.div key="live" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} className="flex flex-col items-center py-6 text-center">
             <div className="relative grid h-16 w-16 place-items-center">
               {phase === "recording" && <span className="absolute h-8 w-8 animate-ring rounded-full bg-rose-500" />}
               <span className={`relative h-8 w-8 rounded-full ${phase === "recording" ? "bg-rose-500" : "bg-amber-400"}`} />
@@ -267,11 +491,44 @@ export default function Recorder({ onSaved }) {
               {phase === "paused" ? "Paused" : "Recording"} at {quality.label} · {actual?.fps ?? fps} fps
               {actual?.w ? ` (capturing ${actual.w}×${actual.h})` : ""}
             </p>
-            <div className="mt-6 flex gap-3">
+            {filterNotifications && (
+              <span className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 px-3 py-1 text-xs font-medium text-indigo-300">
+                Notification filtering active
+              </span>
+            )}
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
               <Button variant="ghost" onClick={togglePause}>{phase === "paused" ? <><Play size={18} /> Resume</> : <><Pause size={18} /> Pause</>}</Button>
+              {isDocumentPipSupported() && (
+                <Button variant="ghost" onClick={openPip}>Float Above All Apps</Button>
+              )}
               <Button variant="danger" onClick={stop}><Square size={16} /> Stop recording</Button>
             </div>
+            {cameraEnabled && (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
+                <span className="text-slate-400 mr-1">Camera:</span>
+                {[
+                  { label: "Top Left", xRatio: 0.03, yRatio: 0.04 },
+                  { label: "Top Right", xRatio: 0.8, yRatio: 0.04 },
+                  { label: "Bottom Left", xRatio: 0.03, yRatio: 0.74 },
+                  { label: "Bottom Right", xRatio: 0.8, yRatio: 0.74 },
+                ].map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => {
+                      const next = { ...cameraConfig, xRatio: p.xRatio, yRatio: p.yRatio };
+                      setCameraConfig(next);
+                      pipelineRef.current?.updateCameraConfig(next);
+                    }}
+                    className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-slate-300 hover:bg-white/10"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </motion.div>
+          </>
         )}
 
         {phase === "review" && result && (
