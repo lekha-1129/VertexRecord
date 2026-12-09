@@ -99,7 +99,10 @@ export function createComposedStream({
   let stopped = false;
   let frameCount = 0;
   let activeMasks = [];
-  let prevCornerLuma = { br: null, tr: null };
+  const cornerState = {
+    br: { baseline: null, maskedUntil: 0 },
+    tr: { baseline: null, maskedUntil: 0 },
+  };
   let stopTicker = null;
 
   const sampleCornerLuma = (rx, ry, rw, rh) => {
@@ -118,20 +121,51 @@ export function createComposedStream({
     return { avg: sum / pixels, edgeRatio: edges / pixels };
   };
 
+  const evaluateCorner = (key, sample, box) => {
+    const st = cornerState[key];
+    const now = Date.now();
+    if (st.baseline === null) {
+      st.baseline = sample.avg;
+      return null;
+    }
+    const delta = Math.abs(sample.avg - st.baseline);
+    const isCurrentlyMasked = st.maskedUntil > now;
+
+    if (!isCurrentlyMasked && delta > 18 && sample.edgeRatio > 0.04) {
+      // Freeze baseline while notification is visible so mask doesn't fade early
+      st.maskedUntil = now + 6000;
+      return box;
+    }
+    if (isCurrentlyMasked) {
+      // Keep masking until corner returns close to frozen baseline or 6s timeout
+      if (delta < 8) {
+        st.maskedUntil = 0;
+        st.baseline = sample.avg;
+        return null;
+      }
+      return box;
+    }
+    // Slowly adapt baseline only when unmasked
+    st.baseline = st.baseline * 0.9 + sample.avg * 0.1;
+    return null;
+  };
+
   const detectNotifications = () => {
     probeCtx.drawImage(screenVideo, 0, 0, probeW, probeH);
     const masks = [];
-    const br = sampleCornerLuma(probeW - 44, probeH - 24, 42, 22);
-    if (prevCornerLuma.br !== null && Math.abs(br.avg - prevCornerLuma.br) > 18 && br.edgeRatio > 0.04) {
-      masks.push({ x: width - Math.round(width * 0.26), y: height - Math.round(height * 0.18), w: Math.round(width * 0.25), h: Math.round(height * 0.16) });
-    }
-    prevCornerLuma.br = prevCornerLuma.br === null ? br.avg : prevCornerLuma.br * 0.85 + br.avg * 0.15;
+    const brMask = evaluateCorner(
+      "br",
+      sampleCornerLuma(probeW - 44, probeH - 24, 42, 22),
+      { x: width - Math.round(width * 0.26), y: height - Math.round(height * 0.18), w: Math.round(width * 0.25), h: Math.round(height * 0.16) }
+    );
+    if (brMask) masks.push(brMask);
 
-    const tr = sampleCornerLuma(probeW - 44, 2, 42, 22);
-    if (prevCornerLuma.tr !== null && Math.abs(tr.avg - prevCornerLuma.tr) > 18 && tr.edgeRatio > 0.04) {
-      masks.push({ x: width - Math.round(width * 0.26), y: Math.round(height * 0.02), w: Math.round(width * 0.25), h: Math.round(height * 0.14) });
-    }
-    prevCornerLuma.tr = prevCornerLuma.tr === null ? tr.avg : prevCornerLuma.tr * 0.85 + tr.avg * 0.15;
+    const trMask = evaluateCorner(
+      "tr",
+      sampleCornerLuma(probeW - 44, 2, 42, 22),
+      { x: width - Math.round(width * 0.26), y: Math.round(height * 0.02), w: Math.round(width * 0.25), h: Math.round(height * 0.14) }
+    );
+    if (trMask) masks.push(trMask);
     activeMasks = masks;
   };
 
@@ -145,12 +179,6 @@ export function createComposedStream({
     const y = Math.max(0, Math.min(height - camH, Math.round(camConfig.yRatio * height)));
 
     ctx.save();
-    if (camConfig.shadow) {
-      ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
-      ctx.shadowBlur = 14;
-      ctx.shadowOffsetY = 4;
-    }
-
     ctx.beginPath();
     if (camConfig.shape === "circle") {
       ctx.arc(x + camW / 2, y + camH / 2, Math.min(camW, camH) / 2, 0, Math.PI * 2);
@@ -160,6 +188,13 @@ export function createComposedStream({
       ctx.rect(x, y, camW, camH);
     }
     ctx.closePath();
+
+    // Low-cost outer drop-halo stroke (avoids expensive per-frame shadowBlur)
+    if (camConfig.shadow) {
+      ctx.lineWidth = (camConfig.borderWidth || 0) + 4;
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.stroke();
+    }
 
     ctx.save();
     ctx.clip();
@@ -172,7 +207,6 @@ export function createComposedStream({
     ctx.restore();
 
     if (camConfig.borderWidth > 0) {
-      ctx.shadowColor = "transparent";
       ctx.lineWidth = camConfig.borderWidth;
       ctx.strokeStyle = camConfig.borderColor || "#6366f1";
       ctx.stroke();
@@ -185,7 +219,7 @@ export function createComposedStream({
     ctx.drawImage(screenVideo, 0, 0, width, height);
 
     if (filterNotifications) {
-      if (frameCount % 6 === 0) detectNotifications();
+      if (frameCount % 10 === 0) detectNotifications();
       for (const m of activeMasks) {
         ctx.save();
         ctx.fillStyle = "rgba(15, 23, 42, 0.92)";

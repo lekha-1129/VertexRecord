@@ -179,7 +179,7 @@ export default function VideoEditor({
       thumbCtrl.abort();
       URL.revokeObjectURL(objUrl);
     };
-  }, [recording]);
+  }, [recording?.blob]);
 
   // Clean up AudioContext on unmount
   useEffect(() => {
@@ -564,7 +564,7 @@ export default function VideoEditor({
           const mapped = editedTimeToSource(activeSegments, editedTime);
           drawCurrentFrame(mapped.clampedEditedTime, mapped.sourceTime);
         }}
-        className="hidden"
+        className="pointer-events-none absolute h-0 w-0 opacity-0"
       />
 
       {/* TOP TOOLBAR */}
