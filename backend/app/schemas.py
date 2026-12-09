@@ -79,3 +79,15 @@ class RecordingOut(BaseModel):
     duration_seconds: int
     size_bytes: int
     created_at: datetime
+
+
+class RecordingRenameIn(BaseModel):
+    title: str
+
+    @field_validator("title")
+    @classmethod
+    def v_title(cls, v: str):
+        v = " ".join(v.split())
+        if not 1 <= len(v) <= 100:
+            raise ValueError("Title must be 1 to 100 characters")
+        return v

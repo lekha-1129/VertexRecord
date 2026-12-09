@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Eye, EyeOff, Check, X, Loader2 } from "lucide-react";
 import { passwordRules } from "../validators";
 
-export function Logo({ size = 36 }) {
+export function Logo({ size = 36, label = "Vertex Connect" }) {
   return (
     <div className="flex items-center gap-3">
       <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
@@ -17,7 +17,7 @@ export function Logo({ size = 36 }) {
           </linearGradient>
         </defs>
       </svg>
-      <span className="text-lg font-extrabold tracking-tight">Vertex Connect</span>
+      <span className="text-lg font-extrabold tracking-tight">{label}</span>
     </div>
   );
 }

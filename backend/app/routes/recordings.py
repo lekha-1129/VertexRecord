@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import get_db
 from ..models import Recording, User
-from ..schemas import RecordingOut
+from ..schemas import RecordingOut, RecordingRenameIn
 from ..security import get_current_user
 
 router = APIRouter(prefix="/api/recordings", tags=["recordings"])
@@ -96,6 +96,20 @@ def get_file(rec_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depe
     if not path.exists():
         raise HTTPException(410, "The video file is no longer available")
     return FileResponse(path, media_type=rec.mime_type)
+
+
+@router.patch("/{rec_id}", response_model=RecordingOut)
+def rename_recording(
+    rec_id: uuid.UUID,
+    payload: RecordingRenameIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    rec = owned(db, rec_id, user)
+    rec.title = payload.title
+    db.commit()
+    db.refresh(rec)
+    return rec
 
 
 @router.delete("/{rec_id}", status_code=204)
