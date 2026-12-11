@@ -165,7 +165,7 @@ export default function ExportModal({
       aria-label="Export video"
       className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm"
     >
-      <div className="glass relative max-h-[92vh] w-full max-w-2xl overflow-y-auto bg-ink-900 p-5 sm:p-6">
+      <div className="relative max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#343434] bg-[#171717] p-5 text-[#F5F5F5] shadow-2xl sm:p-6">
         <button
           type="button"
           onClick={() => !exporting && !uploading && onClose()}
@@ -177,7 +177,7 @@ export default function ExportModal({
         </button>
 
         <div className="flex items-center gap-2.5 pr-8">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-indigo-500/20 text-indigo-300">
+          <span className="grid h-9 w-9 place-items-center rounded-xl bg-[#F5D66E]/15 text-[#F5D66E]">
             <Film size={18} />
           </span>
           <div>
@@ -210,8 +210,8 @@ export default function ExportModal({
                       onClick={() => setFormat(opt.id)}
                       className={`rounded-2xl border p-3 text-left transition ${
                         active
-                          ? "border-indigo-400 bg-indigo-500/20 text-white"
-                          : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]"
+                          ? "border-[#F5D66E] bg-[#F5D66E]/15 text-[#F5D66E]"
+                          : "border-[#343434] bg-[#202020] text-[#A1A1AA] hover:bg-[#292929]"
                       } disabled:cursor-not-allowed disabled:opacity-40`}
                     >
                       <div className="flex items-center justify-between">
@@ -246,8 +246,8 @@ export default function ExportModal({
                       onClick={() => setResolutionId(res.id)}
                       className={`rounded-xl border px-3 py-2.5 text-left transition ${
                         active
-                          ? "border-indigo-400 bg-indigo-500/20 text-white"
-                          : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]"
+                          ? "border-[#F5D66E] bg-[#F5D66E]/15 text-[#F5D66E]"
+                          : "border-[#343434] bg-[#202020] text-[#A1A1AA] hover:bg-[#292929]"
                       }`}
                     >
                       <div className="text-xs font-extrabold">{res.label}</div>
@@ -274,8 +274,8 @@ export default function ExportModal({
                       onClick={() => setQualityId(q.id)}
                       className={`rounded-xl border px-3 py-2.5 text-left transition ${
                         active
-                          ? "border-indigo-400 bg-indigo-500/20 text-white"
-                          : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]"
+                          ? "border-[#F5D66E] bg-[#F5D66E]/15 text-[#F5D66E]"
+                          : "border-[#343434] bg-[#202020] text-[#A1A1AA] hover:bg-[#292929]"
                       }`}
                     >
                       <div className="text-xs font-extrabold">{q.label}</div>
@@ -294,9 +294,9 @@ export default function ExportModal({
             )}
 
             {exporting && (
-              <div className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+              <div className="space-y-2 rounded-2xl border border-[#343434] bg-[#202020] p-4">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="flex items-center gap-2 font-semibold text-indigo-200">
+                  <span className="flex items-center gap-2 font-semibold text-[#F5D66E]">
                     <Loader2 size={14} className="animate-spin" />
                     {progress.stage || "Encoding..."}
                   </span>
@@ -305,7 +305,7 @@ export default function ExportModal({
                 <div className="h-2 overflow-hidden rounded-full bg-white/10">
                   <div
                     style={{ width: `${progress.percent}%` }}
-                    className="h-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all duration-200"
+                    className="h-full bg-[#F5D66E] transition-all duration-200"
                   />
                 </div>
               </div>
@@ -343,13 +343,13 @@ export default function ExportModal({
             </div>
 
             {uploading && (
-              <div className="space-y-1.5 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+              <div className="space-y-1.5 rounded-xl border border-[#343434] bg-[#202020] p-3">
                 <div className="flex justify-between text-xs text-slate-300">
                   <span>Uploading edited video...</span>
                   <span className="font-mono">{uploadPct}%</span>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-white/10">
-                  <div style={{ width: `${uploadPct}%` }} className="h-full bg-indigo-500 transition-all" />
+                  <div style={{ width: `${uploadPct}%` }} className="h-full bg-[#F5D66E] transition-all" />
                 </div>
               </div>
             )}

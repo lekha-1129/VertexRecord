@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { supabase } from "../supabase";
+import { isMissingSchemaError } from "../utils/supabaseErrors";
 
 const STORAGE_KEY = "vc_notification_filter_enabled";
+let profilesFilterColumnUnavailable = false;
 
 export default function NotificationHidingSetting({ onChange }) {
   const [enabled, setEnabled] = useState(false);
@@ -12,15 +14,19 @@ export default function NotificationHidingSetting({ onChange }) {
     let active = true;
     const load = async () => {
       try {
-        if (supabase) {
+        if (supabase && !profilesFilterColumnUnavailable) {
           const { data: { user } } = await supabase.auth.getUser();
           if (user) {
-            const { data } = await supabase
+            const { data, error } = await supabase
               .from("profiles")
               .select("hide_notifications_during_recording")
               .eq("id", user.id)
               .single();
-            if (active && data) {
+            if (error) {
+              if (isMissingSchemaError(error)) {
+                profilesFilterColumnUnavailable = true;
+              }
+            } else if (active && data) {
               const val = Boolean(data.hide_notifications_during_recording);
               setEnabled(val);
               onChange?.(val);
@@ -49,15 +55,20 @@ export default function NotificationHidingSetting({ onChange }) {
     localStorage.setItem(STORAGE_KEY, String(next));
     onChange?.(next);
     try {
-      if (supabase) {
+      if (supabase && !profilesFilterColumnUnavailable) {
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
-          await supabase
+          const { error } = await supabase
             .from("profiles")
             .update({ hide_notifications_during_recording: next })
             .eq("id", user.id);
+          if (error && isMissingSchemaError(error)) {
+            profilesFilterColumnUnavailable = true;
+          }
         }
       }
+    } catch {
+      // Fall back silently to localStorage persistence
     } finally {
       setSaving(false);
     }
@@ -67,7 +78,7 @@ export default function NotificationHidingSetting({ onChange }) {
     <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3">
-          <div className="mt-0.5 rounded-xl bg-indigo-500/15 p-2 text-indigo-300">
+          <div className="mt-0.5 rounded-xl bg-[#F5D66E]/15 p-2 text-[#F5D66E]">
             <ShieldCheck size={18} />
           </div>
           <div>
@@ -86,7 +97,7 @@ export default function NotificationHidingSetting({ onChange }) {
           disabled={saving}
           onClick={toggle}
           className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-            enabled ? "bg-indigo-500" : "bg-white/15"
+            enabled ? "bg-[#F5D66E]" : "bg-white/15"
           }`}
         >
           <span

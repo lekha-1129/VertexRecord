@@ -15,6 +15,8 @@ import {
   Redo2,
   RotateCcw,
   Scissors,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
   Trash2,
   Type,
@@ -46,11 +48,13 @@ import {
 import { renderCompositeFrame } from "../../editor/renderFrame";
 import { Button } from "../ui";
 import ExportModal from "./ExportModal";
+import MediaLibraryPanel from "./MediaLibraryPanel";
 import PreviewOverlays from "./PreviewOverlays";
 import Timeline from "./Timeline";
 import ToolPanels from "./ToolPanels";
 
 const SIDEBAR_TOOLS = [
+  { id: "media", label: "Media", icon: Film },
   { id: "trim", label: "Trim", icon: SlidersHorizontal },
   { id: "split", label: "Split", icon: Scissors },
   { id: "delete", label: "Delete", icon: Trash2 },
@@ -64,6 +68,7 @@ export default function VideoEditor({
   recording, // { blob, url, duration, width, height, quality, fps, title, cursorEvents }
   onBack,
   onSavedToLibrary,
+  onOpenRecording,
 }) {
   const [title, setTitle] = useState(
     () => recording?.title || `Recording ${new Date().toISOString().slice(0, 16).replace("T", " ")}`
@@ -112,6 +117,7 @@ export default function VideoEditor({
   const [analyzingSilence, setAnalyzingSilence] = useState(false);
 
   const videoRef = useRef(null);
+  const extraAudioRef = useRef(null);
   const canvasRef = useRef(null);
   const previewStageRef = useRef(null);
   const audioCtxRef = useRef(null);
@@ -248,6 +254,13 @@ export default function VideoEditor({
         video.muted = effMuted;
         video.volume = Math.max(0, Math.min(1, gain));
       }
+
+      const extraAudio = extraAudioRef.current;
+      const extra = activeEdl.audio?.extraTrack;
+      if (extraAudio && extra) {
+        extraAudio.muted = previewMuted;
+        extraAudio.volume = Math.max(0, Math.min(1, previewVolume * (extra.volume ?? 1)));
+      }
     },
     [previewMuted, previewVolume, activeEdl.audio, editedDuration]
   );
@@ -311,6 +324,7 @@ export default function VideoEditor({
     setIsPlaying(false);
     cancelAnimationFrame(rafRef.current);
     videoRef.current?.pause();
+    extraAudioRef.current?.pause();
   }, []);
 
   const startPlayback = useCallback(
@@ -337,6 +351,19 @@ export default function VideoEditor({
 
       await seekVideo(video, mapped.sourceTime);
       updateLiveAudioGain(mapped.clampedEditedTime);
+
+      const extraAudio = extraAudioRef.current;
+      const extra = activeEdl.audio?.extraTrack;
+      if (extraAudio && extra?.url) {
+        const offset = mapped.clampedEditedTime - (Number(extra.startAt) || 0);
+        if (offset >= 0) {
+          extraAudio.currentTime = extra.loop && extraAudio.duration ? offset % extraAudio.duration : offset;
+          extraAudio.play().catch(() => {});
+        } else {
+          extraAudio.pause();
+          extraAudio.currentTime = 0;
+        }
+      }
 
       isPlayingRef.current = true;
       setIsPlaying(true);
@@ -552,8 +579,21 @@ export default function VideoEditor({
     }
   };
 
+  const stepFrame = (direction) => {
+    stopPlayback();
+    const frameDuration = 1 / Math.max(1, mediaInfo?.fps || recording?.fps || 30);
+    seekToEditedTime(Math.max(0, Math.min(editedDuration, editedTime + direction * frameDuration)));
+  };
+
+  const handleMediaOpen = async (rec) => {
+    if (!onOpenRecording || String(rec.id) === String(recording?.id)) return;
+    if (history.past.length > 0 && !window.confirm("Open another recording? Unexported edits will be discarded.")) return;
+    stopPlayback();
+    await onOpenRecording(rec);
+  };
+
   return (
-    <section className="glass overflow-hidden border border-white/10 bg-ink-950/80">
+    <section className="overflow-hidden rounded-2xl border border-[#343434] bg-[#080808] text-[#F5F5F5] shadow-2xl shadow-black/40">
       {/* Hidden source <video> for frame-accurate Canvas rendering */}
       <video
         ref={videoRef}
@@ -566,110 +606,78 @@ export default function VideoEditor({
         }}
         className="pointer-events-none absolute h-0 w-0 opacity-0"
       />
+      <audio
+        ref={extraAudioRef}
+        src={activeEdl.audio?.extraTrack?.url || undefined}
+        loop={Boolean(activeEdl.audio?.extraTrack?.loop)}
+        preload="auto"
+        className="hidden"
+      />
 
-      {/* TOP TOOLBAR */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-ink-900/90 px-4 py-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      {/* COMPACT PROJECT HEADER */}
+      <header className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-[#343434] bg-[#171717] px-3 py-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <button
             type="button"
             onClick={() => {
-              if (history.past.length > 0 && !window.confirm("Leave editor? Unexported edits will be discarded. Original recording stays intact.")) {
-                return;
-              }
+              if (history.past.length > 0 && !window.confirm("Leave editor? Unexported edits will be discarded. Original recording stays intact.")) return;
               stopPlayback();
               onBack();
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/10"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[#A1A1AA] transition hover:bg-[#292929] hover:text-white"
+            title="Back to recordings"
+            aria-label="Back to recordings"
           >
-            <ArrowLeft size={14} /> Back
+            <ArrowLeft size={16} />
           </button>
-
+          <div className="h-6 w-px bg-[#343434]" />
           <input
-            aria-label="Recording filename"
+            aria-label="Project name"
             value={title}
             maxLength={100}
             onChange={(e) => setTitle(e.target.value)}
-            className="min-w-0 flex-1 max-w-xs rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm font-bold text-white outline-none focus:border-indigo-400"
+            className="min-w-0 max-w-sm flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-sm font-bold text-[#F5F5F5] outline-none transition hover:border-[#343434] focus:border-[#F5D66E]/70 focus:bg-[#202020]"
           />
-
-          {mediaInfo && (
-            <span className="hidden text-xs text-slate-400 md:inline">
-              Original: {mediaInfo.width}×{mediaInfo.height} · {fmtBytes(recording.blob.size)}
-            </span>
-          )}
+          <span className="hidden items-center gap-1.5 whitespace-nowrap text-[11px] text-[#888] md:flex">
+            <span className={`h-1.5 w-1.5 rounded-full ${history.past.length ? "bg-[#F5D66E]" : "bg-emerald-500"}`} />
+            {history.past.length ? "Unsaved edits" : "Original preserved"}
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={history.past.length === 0}
-            title="Undo (Ctrl+Z)"
-            aria-label="Undo"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Undo2 size={14} /> <span className="hidden sm:inline">Undo</span>
+        <div className="flex items-center gap-1.5">
+          <button type="button" onClick={handleUndo} disabled={!history.past.length} title="Undo (Ctrl+Z)" aria-label="Undo"
+            className="grid h-8 w-8 place-items-center rounded-lg text-[#A1A1AA] transition hover:bg-[#292929] hover:text-white disabled:opacity-30">
+            <Undo2 size={15} />
           </button>
-
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={history.future.length === 0}
-            title="Redo (Ctrl+Y)"
-            aria-label="Redo"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Redo2 size={14} /> <span className="hidden sm:inline">Redo</span>
+          <button type="button" onClick={handleRedo} disabled={!history.future.length} title="Redo (Ctrl+Y)" aria-label="Redo"
+            className="grid h-8 w-8 place-items-center rounded-lg text-[#A1A1AA] transition hover:bg-[#292929] hover:text-white disabled:opacity-30">
+            <Redo2 size={15} />
           </button>
-
-          <button
-            type="button"
-            onClick={handleResetAll}
-            disabled={history.past.length === 0}
-            title="Reset all edits"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <RotateCcw size={14} /> <span className="hidden sm:inline">Reset</span>
+          <button type="button" onClick={downloadOriginal} title="Download original" aria-label="Download original"
+            className="hidden h-8 w-8 place-items-center rounded-lg text-[#A1A1AA] transition hover:bg-[#292929] hover:text-white sm:grid">
+            <Download size={15} />
           </button>
-
-          <button
-            type="button"
-            onClick={downloadOriginal}
-            title="Download original unedited recording"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
-          >
-            <Download size={14} /> <span className="hidden md:inline">Original</span>
-          </button>
-
-          <Button
-            type="button"
-            onClick={() => {
-              stopPlayback();
-              setExportOpen(true);
-            }}
-            disabled={loadingMedia}
-            className="!px-4 !py-2 text-xs"
-          >
+          <Button type="button" onClick={() => { stopPlayback(); setExportOpen(true); }} disabled={loadingMedia} className="!rounded-lg !px-4 !py-2 text-xs">
             <Film size={14} /> Export
           </Button>
         </div>
       </header>
 
       {loadingMedia ? (
-        <div className="grid min-h-[420px] place-items-center text-slate-400">
+        <div className="grid min-h-[420px] place-items-center text-[#A1A1AA]">
           <div className="flex flex-col items-center gap-3">
-            <Loader2 size={28} className="animate-spin text-indigo-400" />
+            <Loader2 size={28} className="animate-spin text-[#F5D66E]" />
             <span className="text-sm font-semibold">Loading recording into browser editor...</span>
           </div>
         </div>
       ) : (
         <>
-          {/* MAIN WORKSPACE: LEFT SIDEBAR + CENTER PREVIEW + RIGHT PANEL */}
-          <div className="grid grid-cols-1 lg:grid-cols-[76px_1fr_300px]">
-            {/* LEFT SIDEBAR */}
+          {/* PROFESSIONAL WORKSPACE */}
+          <div className="flex min-h-0 flex-col lg:h-[min(62vh,680px)] lg:min-h-[500px] lg:flex-row">
+            {/* VERTICAL EDITING TOOLBAR */}
             <aside
               aria-label="Editing tools"
-              className="flex flex-row gap-1.5 overflow-x-auto border-b border-white/10 bg-ink-900/60 p-2 lg:flex-col lg:border-b-0 lg:border-r"
+              className="flex shrink-0 flex-row gap-1 overflow-x-auto border-b border-[#343434] bg-[#171717] p-1.5 lg:w-[74px] lg:flex-col lg:overflow-y-auto lg:border-b-0 lg:border-r"
             >
               {[
                 ...SIDEBAR_TOOLS,
@@ -685,32 +693,38 @@ export default function VideoEditor({
                     type="button"
                     onClick={() => setActiveTool(tool.id)}
                     title={tool.label}
-                    className={`flex shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-3 py-2.5 text-[11px] font-semibold transition lg:px-1 ${
+                    aria-pressed={active}
+                    className={`relative flex h-[58px] w-[62px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg text-[10px] font-semibold transition lg:w-full ${
                       active
-                        ? "bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/20"
-                        : "text-slate-400 hover:bg-white/5 hover:text-white"
+                        ? "bg-[#F5D66E]/12 text-[#F5D66E]"
+                        : "text-[#888] hover:bg-[#292929] hover:text-[#F5F5F5]"
                     }`}
                   >
-                    <Icon size={17} />
+                    {active && <span className="absolute left-0 top-2 h-[calc(100%-16px)] w-0.5 rounded-full bg-[#F5D66E] lg:left-[-6px]" />}
+                    <Icon size={18} />
                     <span>{tool.label}</span>
                   </button>
                 );
               })}
             </aside>
 
-            {/* CENTER VIDEO PREVIEW */}
-            <div className="flex flex-col justify-between bg-black/40 p-3 sm:p-4">
+            {activeTool === "media" && (
+              <MediaLibraryPanel currentRecordingId={recording?.id} onOpenRecording={onOpenRecording ? handleMediaOpen : null} />
+            )}
+
+            {/* CENTRAL VIDEO PREVIEW */}
+            <div className="flex min-w-0 flex-1 flex-col bg-[#101010] p-3 sm:p-4">
               <div
                 ref={previewStageRef}
-                className="relative flex flex-1 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black min-h-[260px] sm:min-h-[340px]"
+                className="relative flex min-h-[280px] flex-1 items-center justify-center overflow-hidden rounded-xl border border-[#292929] bg-black shadow-inner sm:min-h-[340px]"
               >
-                <div className="relative inline-flex max-h-[420px] max-w-full items-center justify-center">
+                <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
                   <canvas
                     ref={canvasRef}
                     width={previewDims.width}
                     height={previewDims.height}
                     onClick={togglePlay}
-                    className="block max-h-[420px] max-w-full cursor-pointer object-contain"
+                    className="block max-h-[46vh] max-w-full cursor-pointer object-contain lg:max-h-[calc(62vh-130px)]"
                   />
                   <PreviewOverlays
                     activeTool={activeTool}
@@ -768,64 +782,70 @@ export default function VideoEditor({
                 </div>
               </div>
 
-              {/* Transport Controls */}
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-ink-900/80 px-3 py-2">
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={togglePlay}
-                    aria-label={isPlaying ? "Pause" : "Play"}
-                    className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow hover:opacity-95"
-                  >
-                    {isPlaying ? <Pause size={16} /> : <Play size={16} className="translate-x-0.5" />}
-                  </button>
-
-                  <div className="font-mono text-xs tabular-nums">
-                    <span className="font-bold text-white">{formatTimestamp(editedTime)}</span>
-                    <span className="mx-1 text-slate-500">/</span>
-                    <span className="text-slate-400">{formatTimestamp(editedDuration)}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3">
+              {/* TRANSPORT CONTROLS */}
+              <div className="mt-3 space-y-2 rounded-xl border border-[#343434] bg-[#171717] px-3 py-2.5">
+                <input
+                  type="range"
+                  min="0"
+                  max={Math.max(0.01, editedDuration)}
+                  step="0.01"
+                  value={Math.min(editedTime, editedDuration)}
+                  aria-label="Playback progress"
+                  onChange={(e) => { stopPlayback(); seekToEditedTime(Number(e.target.value)); }}
+                  className="h-1 w-full cursor-pointer accent-[#F5D66E]"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewMuted((m) => !m)}
-                      aria-label={previewMuted ? "Unmute preview" : "Mute preview"}
-                      className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10"
-                    >
+                    <button type="button" onClick={() => stepFrame(-1)} aria-label="Previous frame" title="Previous frame"
+                      className="grid h-8 w-8 place-items-center rounded-lg text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
+                      <SkipBack size={15} />
+                    </button>
+                    <button type="button" onClick={togglePlay} aria-label={isPlaying ? "Pause" : "Play"}
+                      className="grid h-9 w-9 place-items-center rounded-lg bg-[#F5D66E] text-[#080808] shadow-lg shadow-[#F5D66E]/15 transition hover:bg-[#e8c658]">
+                      {isPlaying ? <Pause size={16} /> : <Play size={16} className="translate-x-0.5" />}
+                    </button>
+                    <button type="button" onClick={() => stepFrame(1)} aria-label="Next frame" title="Next frame"
+                      className="grid h-8 w-8 place-items-center rounded-lg text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
+                      <SkipForward size={15} />
+                    </button>
+                    <div className="ml-2 font-mono text-[11px] tabular-nums">
+                      <span className="font-bold text-[#F5F5F5]">{formatTimestamp(editedTime)}</span>
+                      <span className="mx-1 text-[#555]">/</span>
+                      <span className="text-[#888]">{formatTimestamp(editedDuration)}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={() => setPreviewMuted((m) => !m)} aria-label={previewMuted ? "Unmute preview" : "Mute preview"}
+                      className="rounded-lg p-1.5 text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
                       {previewMuted || previewVolume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
                     </button>
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.05"
-                      value={previewMuted ? 0 : previewVolume}
-                      aria-label="Preview volume"
-                      onChange={(e) => {
-                        setPreviewMuted(false);
-                        setPreviewVolume(Number(e.target.value));
-                      }}
-                      className="h-1.5 w-20 accent-indigo-500"
-                    />
+                    <input type="range" min="0" max="1" step="0.05" value={previewMuted ? 0 : previewVolume} aria-label="Preview volume"
+                      onChange={(e) => { setPreviewMuted(false); setPreviewVolume(Number(e.target.value)); }}
+                      className="h-1 w-16 accent-[#F5D66E] sm:w-20" />
+                    <button type="button" onClick={toggleFullscreen} aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen preview"}
+                      className="rounded-lg p-1.5 text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
+                      {isFullscreen ? <Minimize size={15} /> : <Maximize size={15} />}
+                    </button>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={toggleFullscreen}
-                    aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen preview"}
-                    className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 hover:bg-white/10"
-                  >
-                    {isFullscreen ? <Minimize size={15} /> : <Maximize size={15} />}
-                  </button>
                 </div>
               </div>
             </div>
 
-            {/* RIGHT SETTINGS PANEL */}
-            <aside className="border-t border-white/10 bg-ink-900/60 p-4 lg:border-l lg:border-t-0">
+            {/* CONTEXT-SENSITIVE PROPERTIES INSPECTOR */}
+            <aside className="w-full shrink-0 overflow-y-auto border-t border-[#343434] bg-[#171717] p-4 lg:w-[290px] lg:border-l lg:border-t-0 xl:w-[310px]">
+              <div className="mb-4 flex items-center justify-between border-b border-[#343434] pb-3">
+                <h2 className="text-xs font-bold uppercase tracking-[0.14em] text-[#F5F5F5]">Properties</h2>
+                <span className="rounded-md bg-[#292929] px-2 py-0.5 text-[10px] capitalize text-[#A1A1AA]">{activeTool}</span>
+              </div>
+              {activeTool === "media" && mediaInfo && (
+                <dl className="mb-5 space-y-2 rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs">
+                  <div className="flex justify-between gap-3"><dt className="text-[#888]">Resolution</dt><dd className="font-mono text-[#F5F5F5]">{mediaInfo.width}×{mediaInfo.height}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-[#888]">Duration</dt><dd className="font-mono text-[#F5F5F5]">{formatTimestamp(mediaInfo.duration)}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-[#888]">Source size</dt><dd className="font-mono text-[#F5F5F5]">{fmtBytes(recording.blob.size)}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-[#888]">Audio</dt><dd className="text-[#F5F5F5]">{mediaInfo.hasAudio ? "Available" : "None"}</dd></div>
+                </dl>
+              )}
               <ToolPanels
                 activeTool={activeTool}
                 mediaInfo={mediaInfo}
@@ -896,7 +916,32 @@ export default function VideoEditor({
             </aside>
           </div>
 
-          {/* BOTTOM TIMELINE */}
+          {/* BOTTOM EDITING ACTION BAR — only actions connected to the EDL engine */}
+          <div className="flex flex-wrap items-center gap-1 border-y border-[#343434] bg-[#171717] px-3 py-2">
+            <button type="button" onClick={handleSplitAtPlayhead} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#A1A1AA] transition hover:bg-[#292929] hover:text-white" title="Split at playhead (S)">
+              <Scissors size={14} /> Split
+            </button>
+            <button type="button" onClick={handleDeleteSelected} disabled={activeSegments.length <= 1} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#A1A1AA] transition hover:bg-red-500/10 hover:text-red-300 disabled:opacity-30" title="Delete selected clip">
+              <Trash2 size={14} /> Delete
+            </button>
+            <span className="mx-1 h-5 w-px bg-[#343434]" />
+            {[
+              { id: "trim", label: "Trim", icon: SlidersHorizontal },
+              { id: "crop", label: "Crop", icon: Crop },
+              { id: "audio", label: "Audio", icon: Volume2 },
+              { id: "text", label: "Text", icon: Type },
+              { id: "blur", label: "Blur", icon: Droplets },
+            ].map(({ id, label, icon: Icon }) => (
+              <button key={id} type="button" onClick={() => setActiveTool(id)} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${activeTool === id ? "bg-[#F5D66E]/12 text-[#F5D66E]" : "text-[#A1A1AA] hover:bg-[#292929] hover:text-white"}`}>
+                <Icon size={14} /> {label}
+              </button>
+            ))}
+            <button type="button" onClick={handleResetAll} disabled={!history.past.length} className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#777] transition hover:bg-[#292929] hover:text-white disabled:opacity-30">
+              <RotateCcw size={13} /> Reset
+            </button>
+          </div>
+
+          {/* COMPATIBLE MULTI-LANE TIMELINE */}
           <Timeline
             originalDuration={mediaInfo.duration}
             segments={activeSegments}
@@ -920,6 +965,10 @@ export default function VideoEditor({
             onSplitAtPlayhead={handleSplitAtPlayhead}
             onDeleteSelected={handleDeleteSelected}
             thumbnails={thumbnails}
+            audio={activeEdl.audio}
+            textOverlays={activeEdl.textOverlays}
+            blurRegions={activeEdl.blurRegions}
+            hasAudio={mediaInfo.hasAudio}
             zoom={zoom}
             onZoomChange={setZoom}
           />

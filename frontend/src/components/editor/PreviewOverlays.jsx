@@ -183,9 +183,9 @@ export default function PreviewOverlays({
             const { nx, ny } = getNormPos(e.clientX, e.clientY);
             setDrag({ kind: "crop-move", startX: nx, startY: ny, orig: { ...c } });
           }}
-          className="absolute cursor-move border-2 border-indigo-400"
+          className="absolute cursor-move border-2 border-[#F5D66E]"
         >
-          <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-indigo-600/90 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+          <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-[#F5D66E]/90 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#080808]">
             {Math.round(c.width * (srcWidth || 1280))}×{Math.round(c.height * (srcHeight || 720))}
           </span>
           {/* Bottom-right resize handle */}
@@ -197,7 +197,7 @@ export default function PreviewOverlays({
               const { nx, ny } = getNormPos(e.clientX, e.clientY);
               setDrag({ kind: "crop-resize", startX: nx, startY: ny, orig: { ...c } });
             }}
-            className="absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize rounded-full border-2 border-white bg-indigo-500 shadow"
+            className="absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize rounded-full border-2 border-white bg-[#F5D66E] shadow"
           />
         </div>
       </div>
@@ -241,7 +241,7 @@ export default function PreviewOverlays({
                 setDrag({ kind: "blur-move", id: b.id, startX: nx, startY: ny, orig: { ...b } });
               }}
               className={`absolute cursor-move border-2 ${
-                selected ? "border-indigo-400 bg-indigo-500/10" : "border-white/60 border-dashed"
+                selected ? "border-[#F5D66E] bg-[#F5D66E]/10" : "border-white/60 border-dashed"
               }`}
             >
               <span className="pointer-events-none absolute left-1 top-1 rounded bg-ink-950/85 px-1.5 py-0.5 text-[10px] font-bold text-white">
@@ -256,7 +256,7 @@ export default function PreviewOverlays({
                   const { nx, ny } = getNormPos(e.clientX, e.clientY);
                   setDrag({ kind: "blur-resize", id: b.id, startX: nx, startY: ny, orig: { ...b } });
                 }}
-                className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-white bg-indigo-500"
+                className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-white bg-[#F5D66E]"
               />
             </div>
           );
@@ -270,7 +270,7 @@ export default function PreviewOverlays({
               width: `${Math.abs(drag.curX - drag.startX) * 100}%`,
               height: `${Math.abs(drag.curY - drag.startY) * 100}%`,
             }}
-            className="pointer-events-none absolute border-2 border-dashed border-indigo-400 bg-indigo-500/20"
+            className="pointer-events-none absolute border-2 border-dashed border-[#F5D66E] bg-[#F5D66E]/20"
           />
         )}
       </div>
@@ -295,7 +295,7 @@ export default function PreviewOverlays({
               }}
               className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 cursor-move rounded-lg border px-2 py-1 text-[10px] font-bold backdrop-blur-xs ${
                 selected
-                  ? "border-indigo-400 bg-indigo-600/80 text-white shadow-lg"
+                  ? "border-[#F5D66E] bg-[#F5D66E]/85 text-[#080808] shadow-lg"
                   : "border-white/40 bg-black/50 text-slate-200"
               }`}
             >

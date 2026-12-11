@@ -1,5 +1,8 @@
 import { api } from "../api";
 import { supabase } from "../supabase";
+import { isMissingSchemaError } from "./supabaseErrors";
+
+let recordingsTableUnavailable = false;
 
 /**
  * Extract uppercase video format label (e.g. "MP4" or "WEBM") from a recording record.
@@ -17,6 +20,7 @@ export function getRecordingFormat(rec) {
  */
 export async function listUserRecordings(userId) {
   if (supabase) {
+    if (recordingsTableUnavailable) return [];
     let query = supabase
       .from("recordings")
       .select("*")
@@ -25,7 +29,23 @@ export async function listUserRecordings(userId) {
       query = query.eq("user_id", userId);
     }
     const { data, error } = await query;
-    if (error) throw error;
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        // Retry without created_at ordering in case only that column is missing
+        let fallbackQuery = supabase.from("recordings").select("*");
+        if (userId) {
+          fallbackQuery = fallbackQuery.eq("user_id", userId);
+        }
+        const { data: fbData, error: fbError } = await fallbackQuery;
+        if (!fbError) return fbData || [];
+        if (isMissingSchemaError(fbError)) {
+          recordingsTableUnavailable = true;
+          return [];
+        }
+        throw fbError;
+      }
+      throw error;
+    }
     return data || [];
   }
   const res = await api.get("/recordings");
@@ -38,12 +58,19 @@ export async function listUserRecordings(userId) {
 export async function getRecordingById(id, userId) {
   if (!id) return null;
   if (supabase) {
+    if (recordingsTableUnavailable) return null;
     let query = supabase.from("recordings").select("*").eq("id", id);
     if (userId) {
       query = query.eq("user_id", userId);
     }
     const { data, error } = await query.maybeSingle();
-    if (error) throw error;
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        recordingsTableUnavailable = true;
+        return null;
+      }
+      throw error;
+    }
     return data || null;
   }
   const all = await listUserRecordings(userId);
@@ -105,13 +132,21 @@ export async function renameRecording(recId, rawTitle) {
   if (cleanTitle.length > 100) throw new Error("Title can be at most 100 characters");
 
   if (supabase) {
+    if (recordingsTableUnavailable) {
+      throw new Error("Recordings table is unavailable");
+    }
     const { data, error } = await supabase
       .from("recordings")
       .update({ title: cleanTitle })
       .eq("id", recId)
       .select()
       .single();
-    if (error) throw error;
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        recordingsTableUnavailable = true;
+      }
+      throw error;
+    }
     return data;
   }
 
@@ -124,11 +159,18 @@ export async function renameRecording(recId, rawTitle) {
  */
 export async function deleteRecording(rec) {
   if (supabase) {
+    if (recordingsTableUnavailable) return;
     if (rec.storage_path) {
-      await supabase.storage.from("recordings").remove([rec.storage_path]);
+      await supabase.storage.from("recordings").remove([rec.storage_path]).catch(() => {});
     }
     const { error } = await supabase.from("recordings").delete().eq("id", rec.id);
-    if (error) throw error;
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        recordingsTableUnavailable = true;
+        return;
+      }
+      throw error;
+    }
     return;
   }
   await api.delete(`/recordings/${rec.id}`);

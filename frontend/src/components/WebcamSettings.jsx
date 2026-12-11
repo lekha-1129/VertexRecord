@@ -115,7 +115,7 @@ export default function WebcamSettings({
     <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="rounded-xl bg-indigo-500/15 p-2 text-indigo-300">
+          <div className="rounded-xl bg-[#F5D66E]/15 p-2 text-[#F5D66E]">
             {enabled ? <Video size={18} /> : <VideoOff size={18} />}
           </div>
           <div>
@@ -132,7 +132,7 @@ export default function WebcamSettings({
           aria-checked={enabled}
           onClick={handleToggle}
           className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-            enabled ? "bg-indigo-500" : "bg-white/15"
+            enabled ? "bg-[#F5D66E]" : "bg-white/15"
           }`}
         >
           <span
@@ -191,7 +191,7 @@ export default function WebcamSettings({
                 type="button"
                 onClick={() => onConfigChange({ ...config, shape: s })}
                 className={`rounded-lg px-2.5 py-1 text-xs font-semibold capitalize ${
-                  config.shape === s ? "bg-indigo-500 text-white" : "bg-white/5 text-slate-300 hover:bg-white/10"
+                  config.shape === s ? "bg-[#F5D66E] text-[#080808]" : "bg-white/5 text-slate-300 hover:bg-white/10"
                 }`}
               >
                 {s}
@@ -229,7 +229,7 @@ export default function WebcamSettings({
               step="0.01"
               value={config.sizeRatio}
               onChange={(e) => onConfigChange({ ...config, sizeRatio: Number(e.target.value) })}
-              className="flex-1 accent-indigo-500"
+              className="flex-1 accent-[#F5D66E]"
             />
             <label className="inline-flex items-center gap-1.5">
               <input
