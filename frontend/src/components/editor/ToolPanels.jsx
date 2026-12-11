@@ -105,7 +105,7 @@ export default function ToolPanels({
           <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-200">Trim Selection</h3>
           <p className="mt-1 text-xs text-slate-400">
             Drag the timeline handles or enter exact timestamps for{" "}
-            <span className="font-semibold text-indigo-300">
+            <span className="font-semibold text-[#F5D66E]">
               {edl.segments.length > 1 ? `Clip ${(selectedSeg?.index ?? 0) + 1}` : "the recording"}
             </span>
             .
@@ -122,7 +122,7 @@ export default function ToolPanels({
                 id="trim-start-input"
                 value={startInput}
                 onChange={(e) => { setStartInput(e.target.value); setTrimErr(""); }}
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400"
+                className="w-full rounded-xl border border-[#343434] bg-[#292929] px-3 py-2 font-mono text-xs text-white outline-none focus:border-[#F5D66E]"
                 placeholder="00:00.0"
               />
             </div>
@@ -134,7 +134,7 @@ export default function ToolPanels({
                 id="trim-end-input"
                 value={endInput}
                 onChange={(e) => { setEndInput(e.target.value); setTrimErr(""); }}
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400"
+                className="w-full rounded-xl border border-[#343434] bg-[#292929] px-3 py-2 font-mono text-xs text-white outline-none focus:border-[#F5D66E]"
                 placeholder="00:10.0"
               />
             </div>
@@ -147,9 +147,9 @@ export default function ToolPanels({
             </div>
           )}
 
-          <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs">
+          <div className="flex items-center justify-between rounded-xl border border-[#343434] bg-[#202020] px-3 py-2 text-xs">
             <span className="text-slate-400">Selected duration</span>
-            <span className="font-mono font-bold text-indigo-300">
+            <span className="font-mono font-bold text-[#F5D66E]">
               {formatTimestamp(selectedSeg?.duration || 0)}
             </span>
           </div>
@@ -164,26 +164,26 @@ export default function ToolPanels({
           </div>
         </form>
 
-        <div className="border-t border-white/10 pt-3">
+        <div className="border-t border-[#343434] pt-3">
           <button
             type="button"
             onClick={onResetTrim}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/10"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#343434] bg-[#292929] px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/10"
           >
             <RotateCcw size={13} /> Reset trim selection
           </button>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+        <div className="rounded-xl border border-[#343434] bg-white/[0.02] p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
-              <Sparkles size={13} className="text-indigo-300" /> Pause detection
+              <Sparkles size={13} className="text-[#F5D66E]" /> Pause detection
             </span>
             <button
               type="button"
               onClick={onAnalyzeSilence}
               disabled={analyzingSilence || !mediaInfo.hasAudio}
-              className="rounded-lg border border-indigo-400/30 bg-indigo-500/10 px-2 py-1 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/20 disabled:opacity-40"
+              className="rounded-lg border border-[#F5D66E]/30 bg-[#F5D66E]/10 px-2 py-1 text-[11px] font-semibold text-[#F5D66E] hover:bg-[#F5D66E]/15 disabled:opacity-40"
             >
               {analyzingSilence ? "Scanning..." : "Scan pauses"}
             </button>
@@ -208,14 +208,14 @@ export default function ToolPanels({
           </p>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs">
+        <div className="rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs">
           <div className="flex justify-between">
             <span className="text-slate-400">Playhead position</span>
             <span className="font-mono font-bold text-white">{formatTimestamp(editedTime)}</span>
           </div>
           <div className="mt-1 flex justify-between">
             <span className="text-slate-400">Total edited length</span>
-            <span className="font-mono text-indigo-300">{formatTimestamp(editedDuration)}</span>
+            <span className="font-mono text-[#F5D66E]">{formatTimestamp(editedDuration)}</span>
           </div>
         </div>
 
@@ -240,8 +240,8 @@ export default function ToolPanels({
                   }}
                   className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
                     active
-                      ? "border-indigo-400/60 bg-indigo-500/15 text-white"
-                      : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]"
+                      ? "border-[#F5D66E]/60 bg-[#F5D66E]/15 text-white"
+                      : "border-[#343434] bg-[#202020] text-slate-300 hover:bg-white/[0.07]"
                   }`}
                 >
                   <div>
@@ -250,7 +250,7 @@ export default function ToolPanels({
                       Source {formatTimestamp(seg.sourceStart)} → {formatTimestamp(seg.sourceEnd)}
                     </div>
                   </div>
-                  <span className="font-mono text-[11px] font-semibold text-indigo-300">
+                  <span className="font-mono text-[11px] font-semibold text-[#F5D66E]">
                     {formatTimestamp(seg.duration)}
                   </span>
                 </button>
@@ -273,7 +273,7 @@ export default function ToolPanels({
         </div>
 
         {selectedSeg && (
-          <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs space-y-1.5">
+          <div className="rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs space-y-1.5">
             <div className="font-bold text-white">Selected: Clip {(selectedSeg.index ?? 0) + 1}</div>
             <div className="flex justify-between text-slate-400">
               <span>Source range</span>
@@ -283,7 +283,7 @@ export default function ToolPanels({
             </div>
             <div className="flex justify-between text-slate-400">
               <span>Duration</span>
-              <span className="font-mono text-indigo-300">{formatTimestamp(selectedSeg.duration)}</span>
+              <span className="font-mono text-[#F5D66E]">{formatTimestamp(selectedSeg.duration)}</span>
             </div>
           </div>
         )}
@@ -382,8 +382,8 @@ export default function ToolPanels({
             onClick={() => onToggleCropBox(!showCropBox)}
             className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
               showCropBox
-                ? "border-indigo-400/50 bg-indigo-500/20 text-indigo-200"
-                : "border-white/10 bg-white/5 text-slate-300"
+                ? "border-[#F5D66E]/50 bg-[#F5D66E]/15 text-[#F5D66E]"
+                : "border-[#343434] bg-[#292929] text-slate-300"
             }`}
           >
             {showCropBox ? "Preview Cropped" : "Edit Crop Box"}
@@ -406,8 +406,8 @@ export default function ToolPanels({
                 onClick={() => selectAspect(a)}
                 className={`rounded-xl border px-2.5 py-2 text-xs font-bold transition ${
                   active
-                    ? "border-indigo-400 bg-indigo-500/20 text-white"
-                    : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]"
+                    ? "border-[#F5D66E] bg-[#F5D66E]/15 text-white"
+                    : "border-[#343434] bg-[#202020] text-slate-300 hover:bg-white/[0.08]"
                 }`}
               >
                 {a.label}
@@ -416,14 +416,14 @@ export default function ToolPanels({
           })}
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs space-y-2">
+        <div className="rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs space-y-2">
           <div className="flex justify-between">
             <span className="text-slate-400">Crop area</span>
-            <span className="font-mono font-bold text-indigo-300">{cropPxW}×{cropPxH}</span>
+            <span className="font-mono font-bold text-[#F5D66E]">{cropPxW}×{cropPxH}</span>
           </div>
 
           {c.aspect === "custom" && (
-            <div className="space-y-2 pt-1 border-t border-white/10">
+            <div className="space-y-2 pt-1 border-t border-[#343434]">
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="mb-1 block text-[10px] text-slate-400">Width (max {cropPxW})</label>
@@ -433,7 +433,7 @@ export default function ToolPanels({
                     max={cropPxW}
                     value={c.outputWidth || cropPxW}
                     onChange={(e) => handleCustomDim("w", e.target.value)}
-                    className="w-full rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 font-mono text-xs text-white"
+                    className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-1.5 font-mono text-xs text-white"
                   />
                 </div>
                 <div>
@@ -444,7 +444,7 @@ export default function ToolPanels({
                     max={cropPxH}
                     value={c.outputHeight || cropPxH}
                     onChange={(e) => handleCustomDim("h", e.target.value)}
-                    className="w-full rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 font-mono text-xs text-white"
+                    className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-1.5 font-mono text-xs text-white"
                   />
                 </div>
               </div>
@@ -453,7 +453,7 @@ export default function ToolPanels({
                   type="checkbox"
                   checked={Boolean(c.lockAspect)}
                   onChange={(e) => onUpdateCrop({ ...c, lockAspect: e.target.checked })}
-                  className="accent-indigo-500"
+                  className="accent-[#F5D66E]"
                 />
                 Maintain aspect ratio (no upscaling)
               </label>
@@ -464,7 +464,7 @@ export default function ToolPanels({
         <button
           type="button"
           onClick={onResetCrop}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#343434] bg-[#292929] px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10"
         >
           <RotateCcw size={13} /> Reset crop
         </button>
@@ -474,6 +474,22 @@ export default function ToolPanels({
 
   if (activeTool === "audio") {
     const a = edl.audio;
+    const extra = a.extraTrack || null;
+    const handlePickAudio = (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (extra?.url) URL.revokeObjectURL(extra.url);
+      const url = URL.createObjectURL(file);
+      onUpdateAudio({
+        ...a,
+        extraTrack: { name: file.name, url, file, volume: 1, startAt: 0, loop: false },
+      });
+      e.target.value = "";
+    };
+    const removeExtraAudio = () => {
+      if (extra?.url) URL.revokeObjectURL(extra.url);
+      onUpdateAudio({ ...a, extraTrack: null });
+    };
     return (
       <div className="space-y-4">
         <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-200 flex items-center gap-1.5">
@@ -486,7 +502,7 @@ export default function ToolPanels({
           </div>
         )}
 
-        <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        <div className="space-y-3 rounded-xl border border-[#343434] bg-[#202020] p-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-200">Mute audio track</span>
             <button
@@ -496,7 +512,7 @@ export default function ToolPanels({
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
                 a.muted
                   ? "border-rose-400/50 bg-rose-500/20 text-rose-200"
-                  : "border-white/10 bg-white/5 text-slate-300"
+                  : "border-[#343434] bg-[#292929] text-slate-300"
               }`}
             >
               {a.muted ? <><VolumeX size={13} /> Muted</> : <><Volume2 size={13} /> Active</>}
@@ -506,7 +522,7 @@ export default function ToolPanels({
           <div>
             <div className="mb-1 flex justify-between text-xs">
               <span className="text-slate-400">Volume</span>
-              <span className="font-mono font-bold text-indigo-300">{Math.round(a.volume * 100)}%</span>
+              <span className="font-mono font-bold text-[#F5D66E]">{Math.round(a.volume * 100)}%</span>
             </div>
             <input
               type="range"
@@ -516,7 +532,7 @@ export default function ToolPanels({
               disabled={a.muted}
               value={a.volume}
               onChange={(e) => onUpdateAudio({ ...a, volume: Number(e.target.value) })}
-              className="w-full accent-indigo-500 disabled:opacity-40"
+              className="w-full accent-[#F5D66E] disabled:opacity-40"
             />
           </div>
 
@@ -533,7 +549,7 @@ export default function ToolPanels({
               disabled={a.muted}
               value={a.fadeIn}
               onChange={(e) => onUpdateAudio({ ...a, fadeIn: Number(e.target.value) })}
-              className="w-full accent-indigo-500 disabled:opacity-40"
+              className="w-full accent-[#F5D66E] disabled:opacity-40"
             />
           </div>
 
@@ -550,9 +566,70 @@ export default function ToolPanels({
               disabled={a.muted}
               value={a.fadeOut}
               onChange={(e) => onUpdateAudio({ ...a, fadeOut: Number(e.target.value) })}
-              className="w-full accent-indigo-500 disabled:opacity-40"
+              className="w-full accent-[#F5D66E] disabled:opacity-40"
             />
           </div>
+        </div>
+
+        <div className="space-y-3 rounded-xl border border-[#343434] bg-[#202020] p-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-200">Add audio from device</span>
+            <label className="cursor-pointer rounded-lg bg-[#F5D66E] px-2.5 py-1 text-[11px] font-bold text-[#080808] hover:bg-[#e8c658]">
+              {extra ? "Replace" : "Choose File"}
+              <input type="file" accept="audio/*" onChange={handlePickAudio} className="hidden" />
+            </label>
+          </div>
+          {extra ? (
+            <div className="space-y-2.5 pt-1 border-t border-white/10">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="truncate font-medium text-slate-200" title={extra.name}>{extra.name}</span>
+                <button type="button" onClick={removeExtraAudio} className="text-rose-400 hover:text-rose-300" title="Remove added audio">
+                  <Trash2 size={13} />
+                </button>
+              </div>
+              <div>
+                <div className="mb-1 flex justify-between text-xs">
+                  <span className="text-slate-400">Added audio volume</span>
+                  <span className="font-mono font-bold text-[#F5D66E]">{Math.round((extra.volume ?? 1) * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="2"
+                  step="0.05"
+                  value={extra.volume ?? 1}
+                  onChange={(e) => onUpdateAudio({ ...a, extraTrack: { ...extra, volume: Number(e.target.value) } })}
+                  className="w-full accent-[#F5D66E]"
+                />
+              </div>
+              <div>
+                <div className="mb-1 flex justify-between text-xs">
+                  <span className="text-slate-400">Start at</span>
+                  <span className="font-mono font-bold text-slate-200">{Number(extra.startAt || 0).toFixed(1)}s</span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max={Math.max(0, editedDuration - 0.1).toFixed(1)}
+                  step="0.1"
+                  value={extra.startAt || 0}
+                  onChange={(e) => onUpdateAudio({ ...a, extraTrack: { ...extra, startAt: Number(e.target.value) } })}
+                  className="w-full accent-[#F5D66E]"
+                />
+              </div>
+              <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+                <span>Loop added audio</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(extra.loop)}
+                  onChange={(e) => onUpdateAudio({ ...a, extraTrack: { ...extra, loop: e.target.checked } })}
+                  className="accent-[#F5D66E]"
+                />
+              </label>
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-400">Add background music or voiceover (MP3, WAV, M4A, OGG) from your computer.</p>
+          )}
         </div>
 
         <div className="flex gap-2">
@@ -562,7 +639,7 @@ export default function ToolPanels({
           <button
             type="button"
             onClick={() => onUpdateAudio({ volume: 1, muted: false, fadeIn: 0, fadeOut: 0 })}
-            className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10"
+            className="rounded-xl border border-[#343434] bg-[#292929] px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10"
           >
             Reset
           </button>
@@ -608,14 +685,14 @@ export default function ToolPanels({
           <button
             type="button"
             onClick={addText}
-            className="inline-flex items-center gap-1 rounded-lg bg-indigo-500 px-2.5 py-1 text-xs font-bold text-white hover:bg-indigo-400"
+            className="inline-flex items-center gap-1 rounded-lg bg-[#F5D66E] px-2.5 py-1 text-xs font-bold text-[#080808] hover:bg-[#e8c658]"
           >
             <Plus size={13} /> Add text
           </button>
         </div>
 
         {texts.length === 0 ? (
-          <p className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs text-slate-400">
+          <p className="rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs text-slate-400">
             Add introductory titles or callout annotations. You can drag text directly on the preview.
           </p>
         ) : (
@@ -631,8 +708,8 @@ export default function ToolPanels({
                   }}
                   className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${
                     current?.id === t.id
-                      ? "border-indigo-400 bg-indigo-500/20 text-white"
-                      : "border-white/10 bg-white/5 text-slate-300"
+                      ? "border-[#F5D66E] bg-[#F5D66E]/15 text-white"
+                      : "border-[#343434] bg-[#292929] text-slate-300"
                   }`}
                 >
                   #{i + 1} {t.text.slice(0, 12) || "Text"}
@@ -641,14 +718,14 @@ export default function ToolPanels({
             </div>
 
             {current && (
-              <div className="space-y-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs">
+              <div className="space-y-2.5 rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs">
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-slate-300">Text content</label>
                   <textarea
                     rows={2}
                     value={current.text}
                     onChange={(e) => patchCurrent({ text: e.target.value })}
-                    className="w-full rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-white outline-none focus:border-indigo-400"
+                    className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#F5D66E]"
                   />
                 </div>
 
@@ -661,7 +738,7 @@ export default function ToolPanels({
                       max="72"
                       value={current.fontSize}
                       onChange={(e) => patchCurrent({ fontSize: Number(e.target.value) })}
-                      className="w-full accent-indigo-500"
+                      className="w-full accent-[#F5D66E]"
                     />
                   </div>
                   <div>
@@ -696,7 +773,7 @@ export default function ToolPanels({
                     step="0.05"
                     value={current.bgOpacity}
                     onChange={(e) => patchCurrent({ bgOpacity: Number(e.target.value) })}
-                    className="w-full accent-indigo-500"
+                    className="w-full accent-[#F5D66E]"
                   />
                 </div>
 
@@ -710,7 +787,7 @@ export default function ToolPanels({
                       key={pos.label}
                       type="button"
                       onClick={() => patchCurrent({ x: pos.x, y: pos.y })}
-                      className="rounded-lg border border-white/10 bg-white/5 py-1 text-[10px] font-semibold text-slate-300 hover:bg-white/10"
+                      className="rounded-lg border border-[#343434] bg-[#292929] py-1 text-[10px] font-semibold text-slate-300 hover:bg-white/10"
                     >
                       {pos.label}
                     </button>
@@ -730,7 +807,7 @@ export default function ToolPanels({
                         const v = Math.max(0, Math.min(current.endTime - 0.1, Number(e.target.value) || 0));
                         patchCurrent({ startTime: Number(v.toFixed(2)) });
                       }}
-                      className="w-full rounded-lg border border-white/10 bg-white/5 px-2 py-1 font-mono text-xs text-white"
+                      className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2 py-1 font-mono text-xs text-white"
                     />
                   </div>
                   <div>
@@ -745,7 +822,7 @@ export default function ToolPanels({
                         const v = Math.min(editedDuration, Math.max(current.startTime + 0.1, Number(e.target.value) || 0.2));
                         patchCurrent({ endTime: Number(v.toFixed(2)) });
                       }}
-                      className="w-full rounded-lg border border-white/10 bg-white/5 px-2 py-1 font-mono text-xs text-white"
+                      className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2 py-1 font-mono text-xs text-white"
                     />
                   </div>
                 </div>
@@ -803,7 +880,7 @@ export default function ToolPanels({
           <button
             type="button"
             onClick={addBlur}
-            className="inline-flex items-center gap-1 rounded-lg bg-indigo-500 px-2.5 py-1 text-xs font-bold text-white hover:bg-indigo-400"
+            className="inline-flex items-center gap-1 rounded-lg bg-[#F5D66E] px-2.5 py-1 text-xs font-bold text-[#080808] hover:bg-[#e8c658]"
           >
             <Plus size={13} /> Add box
           </button>
@@ -826,8 +903,8 @@ export default function ToolPanels({
                   }}
                   className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${
                     current?.id === b.id
-                      ? "border-indigo-400 bg-indigo-500/20 text-white"
-                      : "border-white/10 bg-white/5 text-slate-300"
+                      ? "border-[#F5D66E] bg-[#F5D66E]/15 text-white"
+                      : "border-[#343434] bg-[#292929] text-slate-300"
                   }`}
                 >
                   {b.mode === "pixelate" ? "Pixel" : "Blur"} #{i + 1}
@@ -836,7 +913,7 @@ export default function ToolPanels({
             </div>
 
             {current && (
-              <div className="space-y-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs">
+              <div className="space-y-2.5 rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs">
                 <div className="grid grid-cols-2 gap-1.5">
                   {[
                     { id: "blur", label: "Gaussian Blur" },
@@ -848,8 +925,8 @@ export default function ToolPanels({
                       onClick={() => patchCurrent({ mode: m.id })}
                       className={`rounded-lg border py-1.5 text-[11px] font-bold ${
                         current.mode === m.id
-                          ? "border-indigo-400 bg-indigo-500/20 text-white"
-                          : "border-white/10 bg-white/5 text-slate-300"
+                          ? "border-[#F5D66E] bg-[#F5D66E]/15 text-white"
+                          : "border-[#343434] bg-[#292929] text-slate-300"
                       }`}
                     >
                       {m.label}
@@ -868,7 +945,7 @@ export default function ToolPanels({
                     max="36"
                     value={current.intensity}
                     onChange={(e) => patchCurrent({ intensity: Number(e.target.value) })}
-                    className="w-full accent-indigo-500"
+                    className="w-full accent-[#F5D66E]"
                   />
                 </div>
 
@@ -885,7 +962,7 @@ export default function ToolPanels({
                         const v = Math.max(0, Math.min(current.endTime - 0.1, Number(e.target.value) || 0));
                         patchCurrent({ startTime: Number(v.toFixed(2)) });
                       }}
-                      className="w-full rounded-lg border border-white/10 bg-white/5 px-2 py-1 font-mono text-xs text-white"
+                      className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2 py-1 font-mono text-xs text-white"
                     />
                   </div>
                   <div>
@@ -900,7 +977,7 @@ export default function ToolPanels({
                         const v = Math.min(editedDuration, Math.max(current.startTime + 0.1, Number(e.target.value) || 0.2));
                         patchCurrent({ endTime: Number(v.toFixed(2)) });
                       }}
-                      className="w-full rounded-lg border border-white/10 bg-white/5 px-2 py-1 font-mono text-xs text-white"
+                      className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2 py-1 font-mono text-xs text-white"
                     />
                   </div>
                 </div>
@@ -933,18 +1010,18 @@ export default function ToolPanels({
           <MousePointer size={14} /> Cursor Highlight
         </h3>
         {!hasCursorData ? (
-          <p className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs text-slate-400">
+          <p className="rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs text-slate-400">
             Cursor tracking coordinates were not captured by browser <code className="text-slate-300">getDisplayMedia</code> for this recording. Cursor highlights are automatically enabled when a recording includes cursor telemetry.
           </p>
         ) : (
-          <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs">
+          <div className="space-y-3 rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs">
             <label className="flex items-center justify-between font-semibold text-slate-200">
               <span>Highlight cursor</span>
               <input
                 type="checkbox"
                 checked={ch.enabled}
                 onChange={(e) => onUpdateCursorHighlight({ ...ch, enabled: e.target.checked })}
-                className="accent-indigo-500"
+                className="accent-[#F5D66E]"
               />
             </label>
             <label className="flex items-center justify-between text-slate-300">
@@ -953,7 +1030,7 @@ export default function ToolPanels({
                 type="checkbox"
                 checked={ch.clickRings}
                 onChange={(e) => onUpdateCursorHighlight({ ...ch, clickRings: e.target.checked })}
-                className="accent-indigo-500"
+                className="accent-[#F5D66E]"
               />
             </label>
             <div>
@@ -967,7 +1044,7 @@ export default function ToolPanels({
                 max="48"
                 value={ch.radius}
                 onChange={(e) => onUpdateCursorHighlight({ ...ch, radius: Number(e.target.value) })}
-                className="w-full accent-indigo-500"
+                className="w-full accent-[#F5D66E]"
               />
             </div>
           </div>

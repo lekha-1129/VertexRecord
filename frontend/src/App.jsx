@@ -1,17 +1,21 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Toaster } from "react-hot-toast";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import AppLayout from "./components/AppLayout";
-import Dashboard from "./pages/Dashboard";
-import EditorPage from "./pages/EditorPage";
-import LibraryPage from "./pages/LibraryPage";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const EditorPage = lazy(() => import("./pages/EditorPage"));
+const LibraryPage = lazy(() => import("./pages/LibraryPage"));
+const FavoritesPage = lazy(() => import("./pages/FavoritesPage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+
 const Splash = () => (
   <div className="grid min-h-screen place-items-center">
-    <Loader2 className="animate-spin text-indigo-300" size={32} />
+    <Loader2 className="animate-spin text-[#F5D66E]" size={32} />
   </div>
 );
 
@@ -37,23 +41,27 @@ export default function App() {
         position="top-right"
         toastOptions={{
           style: {
-            background: "#18214d",
+            background: "#10173a",
             color: "#fff",
             border: "1px solid rgba(255,255,255,.1)",
           },
         }}
       />
-      <Routes>
-        <Route path="/login" element={<Guest><Login /></Guest>} />
-        <Route path="/register" element={<Guest><Register /></Guest>} />
-        <Route element={<Protected><AppLayout /></Protected>}>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/editor" element={<EditorPage />} />
-          <Route path="/editor/:id" element={<EditorPage />} />
-          <Route path="/library" element={<LibraryPage />} />
-        </Route>
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <Suspense fallback={<Splash />}>
+        <Routes>
+          <Route path="/login" element={<Guest><Login /></Guest>} />
+          <Route path="/register" element={<Guest><Register /></Guest>} />
+          <Route element={<Protected><AppLayout /></Protected>}>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/editor" element={<EditorPage />} />
+            <Route path="/editor/:id" element={<EditorPage />} />
+            <Route path="/library" element={<LibraryPage />} />
+            <Route path="/favorites" element={<FavoritesPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
     </>
   );
 }

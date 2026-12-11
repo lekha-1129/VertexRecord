@@ -59,67 +59,95 @@ export function computeTargetBitrate(width, height, fps, qualityId) {
 }
 
 async function renderEditedAudioBuffer(blob, edl) {
-  if (!edl?.audio || edl.audio.muted) return null;
+  const hasExtra = Boolean(edl?.audio?.extraTrack?.file);
+  if (!edl?.audio || (edl.audio.muted && !hasExtra)) return null;
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC || typeof OfflineAudioContext === "undefined") return null;
 
   const decodeCtx = new AC();
   let sourceBuffer = null;
+  let extraBuffer = null;
   try {
-    const arrayBuf = await blob.arrayBuffer();
-    sourceBuffer = await decodeCtx.decodeAudioData(arrayBuf);
-  } catch {
-    return null;
+    if (!edl.audio.muted) {
+      try {
+        sourceBuffer = await decodeCtx.decodeAudioData(await blob.arrayBuffer());
+      } catch {
+        sourceBuffer = null;
+      }
+    }
+    if (hasExtra) {
+      try {
+        extraBuffer = await decodeCtx.decodeAudioData(await edl.audio.extraTrack.file.arrayBuffer());
+      } catch {
+        extraBuffer = null;
+      }
+    }
   } finally {
     await decodeCtx.close().catch(() => {});
   }
 
-  if (!sourceBuffer || sourceBuffer.length === 0 || sourceBuffer.numberOfChannels === 0) {
-    return null;
-  }
+  const hasValidSource = sourceBuffer && sourceBuffer.length > 0 && sourceBuffer.numberOfChannels > 0;
+  const hasValidExtra = extraBuffer && extraBuffer.length > 0 && extraBuffer.numberOfChannels > 0;
+  if (!hasValidSource && !hasValidExtra) return null;
 
   const layouts = getSegmentLayouts(edl.segments);
   const totalDuration = getEditedDuration(edl.segments);
   if (totalDuration <= 0) return null;
 
   const sampleRate = 48000;
-  const channels = Math.min(2, sourceBuffer.numberOfChannels);
+  const channels = Math.min(2, Math.max(hasValidSource ? sourceBuffer.numberOfChannels : 0, hasValidExtra ? extraBuffer.numberOfChannels : 0) || 2);
   const totalSamples = Math.max(1, Math.ceil(totalDuration * sampleRate));
 
   const offline = new OfflineAudioContext(channels, totalSamples, sampleRate);
-  const masterGain = offline.createGain();
-  const baseVolume = Math.max(0, Math.min(2, Number(edl.audio.volume) ?? 1));
 
-  let fadeIn = Math.max(0, Number(edl.audio.fadeIn) || 0);
-  let fadeOut = Math.max(0, Number(edl.audio.fadeOut) || 0);
-  if (fadeIn + fadeOut > totalDuration) {
-    const ratio = totalDuration / (fadeIn + fadeOut);
-    fadeIn *= ratio;
-    fadeOut *= ratio;
+  if (hasValidSource) {
+    const masterGain = offline.createGain();
+    const baseVolume = Math.max(0, Math.min(2, Number(edl.audio.volume) ?? 1));
+    let fadeIn = Math.max(0, Number(edl.audio.fadeIn) || 0);
+    let fadeOut = Math.max(0, Number(edl.audio.fadeOut) || 0);
+    if (fadeIn + fadeOut > totalDuration) {
+      const ratio = totalDuration / (fadeIn + fadeOut);
+      fadeIn *= ratio;
+      fadeOut *= ratio;
+    }
+    if (fadeIn > 0.01) {
+      masterGain.gain.setValueAtTime(0.0001, 0);
+      masterGain.gain.linearRampToValueAtTime(baseVolume, fadeIn);
+    } else {
+      masterGain.gain.setValueAtTime(baseVolume, 0);
+    }
+    if (fadeOut > 0.01) {
+      const fadeStart = Math.max(fadeIn, totalDuration - fadeOut);
+      masterGain.gain.setValueAtTime(baseVolume, fadeStart);
+      masterGain.gain.linearRampToValueAtTime(0.0001, totalDuration);
+    }
+    masterGain.connect(offline.destination);
+
+    for (const seg of layouts) {
+      const src = offline.createBufferSource();
+      src.buffer = sourceBuffer;
+      src.connect(masterGain);
+      const offset = Math.max(0, Math.min(seg.sourceStart, sourceBuffer.duration - 0.01));
+      const dur = Math.max(0.01, Math.min(seg.duration, sourceBuffer.duration - offset));
+      src.start(seg.editedStart, offset, dur);
+    }
   }
 
-  if (fadeIn > 0.01) {
-    masterGain.gain.setValueAtTime(0.0001, 0);
-    masterGain.gain.linearRampToValueAtTime(baseVolume, fadeIn);
-  } else {
-    masterGain.gain.setValueAtTime(baseVolume, 0);
-  }
+  if (hasValidExtra) {
+    const extra = edl.audio.extraTrack;
+    const extraGain = offline.createGain();
+    extraGain.gain.setValueAtTime(Math.max(0, Math.min(2, Number(extra.volume) ?? 1)), 0);
+    extraGain.connect(offline.destination);
 
-  if (fadeOut > 0.01) {
-    const fadeStart = Math.max(fadeIn, totalDuration - fadeOut);
-    masterGain.gain.setValueAtTime(baseVolume, fadeStart);
-    masterGain.gain.linearRampToValueAtTime(0.0001, totalDuration);
-  }
-
-  masterGain.connect(offline.destination);
-
-  for (const seg of layouts) {
-    const src = offline.createBufferSource();
-    src.buffer = sourceBuffer;
-    src.connect(masterGain);
-    const offset = Math.max(0, Math.min(seg.sourceStart, sourceBuffer.duration - 0.01));
-    const dur = Math.max(0.01, Math.min(seg.duration, sourceBuffer.duration - offset));
-    src.start(seg.editedStart, offset, dur);
+    const startAt = Math.max(0, Math.min(totalDuration, Number(extra.startAt) || 0));
+    const availableDur = Math.max(0, totalDuration - startAt);
+    if (availableDur > 0.01) {
+      const extraSrc = offline.createBufferSource();
+      extraSrc.buffer = extraBuffer;
+      extraSrc.loop = Boolean(extra.loop);
+      extraSrc.connect(extraGain);
+      extraSrc.start(startAt, 0, extra.loop ? availableDur : Math.min(availableDur, extraBuffer.duration));
+    }
   }
 
   return offline.startRendering();

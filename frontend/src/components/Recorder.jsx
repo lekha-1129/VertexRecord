@@ -403,10 +403,10 @@ export default function Recorder({ onSaved }) {
                 const on = q.id === qualityId;
                 return (
                   <button key={q.id} role="radio" aria-checked={on} onClick={() => setQualityId(q.id)} disabled={phase === "countdown"}
-                    className={`relative rounded-2xl border p-3 text-left transition ${on ? "border-transparent" : "border-white/10 hover:border-white/25 hover:bg-white/5"}`}>
-                    {on && <motion.span layoutId="q-active" className="absolute inset-0 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600" transition={{ type: "spring", stiffness: 350, damping: 30 }} />}
+                    className={`relative rounded-2xl border p-3 text-left transition ${on ? "border-transparent text-[#080808]" : "border-white/10 text-white hover:border-[#F5D66E]/40 hover:bg-white/5"}`}>
+                    {on && <motion.span layoutId="q-active" className="absolute inset-0 rounded-2xl bg-[#F5D66E]" transition={{ type: "spring", stiffness: 350, damping: 30 }} />}
                     <span className="relative block text-lg font-extrabold">{q.label}</span>
-                    <span className={`relative block text-xs ${on ? "text-white/80" : "text-slate-500"}`}>{q.tag}</span>
+                    <span className={`relative block text-xs ${on ? "text-[#080808]/80" : "text-slate-500"}`}>{q.tag}</span>
                   </button>
                 );
               })}
@@ -418,14 +418,14 @@ export default function Recorder({ onSaved }) {
                 const on = f.id === fpsId;
                 return (
                   <button key={f.id} role="radio" aria-checked={on} onClick={() => setFpsId(f.id)} disabled={phase === "countdown"}
-                    className={`relative rounded-2xl border p-3 text-left transition ${on ? "border-transparent" : "border-white/10 hover:border-white/25 hover:bg-white/5"}`}>
-                    {on && <motion.span layoutId="fps-active" className="absolute inset-0 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600" transition={{ type: "spring", stiffness: 350, damping: 30 }} />}
+                    className={`relative rounded-2xl border p-3 text-left transition ${on ? "border-transparent text-[#080808]" : "border-white/10 text-white hover:border-[#F5D66E]/40 hover:bg-white/5"}`}>
+                    {on && <motion.span layoutId="fps-active" className="absolute inset-0 rounded-2xl bg-[#F5D66E]" transition={{ type: "spring", stiffness: 350, damping: 30 }} />}
                     <div className="relative flex items-center gap-2">
                       <span className="relative block text-lg font-extrabold">{f.label}</span>
-                      {f.experimental && <span className="text-[10px] border border-white/20 rounded-full px-1.5 py-0.5 text-slate-400">experimental</span>}
-                      {on && <span className="ml-auto text-xs text-indigo-400">selected</span>}
+                      {f.experimental && <span className={`text-[10px] border rounded-full px-1.5 py-0.5 ${on ? "border-[#080808]/30 text-[#080808]/80" : "border-white/20 text-slate-400"}`}>experimental</span>}
+                      {on && <span className="ml-auto text-xs font-semibold text-[#080808]/80">selected</span>}
                     </div>
-                    <span className={`relative block text-xs ${on ? "text-white/80" : "text-slate-500"}`}>{f.tag}</span>
+                    <span className={`relative block text-xs ${on ? "text-[#080808]/80" : "text-slate-500"}`}>{f.tag}</span>
                   </button>
                 );
               })}
@@ -456,7 +456,7 @@ export default function Recorder({ onSaved }) {
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <Button onClick={start} disabled={phase === "countdown"}><Monitor size={18} /> Choose screen and record</Button>
               <button type="button" onClick={() => setAudio(!audio)} aria-pressed={audio}
-                className={`inline-flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition ${audio ? "border-indigo-400/50 bg-indigo-500/10 text-indigo-200" : "border-white/10 text-slate-400"}`}>
+                className={`inline-flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition ${audio ? "border-[#F5D66E]/60 bg-[#F5D66E]/10 text-[#F5D66E]" : "border-white/10 text-slate-400"}`}>
                 {audio ? <Volume2 size={18} /> : <VolumeX size={18} />} {audio ? "Tab or system audio on" : "Audio off"}
               </button>
             </div>
@@ -492,7 +492,7 @@ export default function Recorder({ onSaved }) {
               {actual?.w ? ` (capturing ${actual.w}×${actual.h})` : ""}
             </p>
             {filterNotifications && (
-              <span className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 px-3 py-1 text-xs font-medium text-indigo-300">
+              <span className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#F5D66E]/15 px-3 py-1 text-xs font-medium text-[#F5D66E]">
                 Notification filtering active
               </span>
             )}
@@ -544,13 +544,13 @@ export default function Recorder({ onSaved }) {
               <div>
                 <label htmlFor="title" className="mb-1.5 block text-sm font-semibold text-slate-300">Title</label>
                 <input id="title" value={title} maxLength={110} onChange={(e) => { setTitle(e.target.value); setTitleErr(""); }}
-                  className={`w-full rounded-xl border bg-white/5 px-4 py-3 text-sm outline-none focus:ring-2 ${titleErr ? "border-rose-400/70 focus:ring-rose-400/30" : "border-white/10 focus:border-indigo-400 focus:ring-indigo-400/30"}`} />
+                  className={`w-full rounded-xl border bg-white/5 px-4 py-3 text-sm outline-none focus:ring-2 ${titleErr ? "border-rose-400/70 focus:ring-rose-400/30" : "border-white/10 focus:border-[#F5D66E] focus:ring-[#F5D66E]/30"}`} />
                 {titleErr && <p role="alert" className="pt-1.5 text-xs font-medium text-rose-300">{titleErr}</p>}
               </div>
               {progress !== null && (
                 <div>
                   <div className="h-2 overflow-hidden rounded-full bg-white/10">
-                    <motion.div className="h-full bg-gradient-to-r from-indigo-400 to-violet-400" animate={{ width: `${progress}%` }} />
+                    <motion.div className="h-full bg-[#F5D66E]" animate={{ width: `${progress}%` }} />
                   </div>
                   <p className="pt-1.5 text-xs text-slate-400">Saving to library… {progress}%</p>
                 </div>

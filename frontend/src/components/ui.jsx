@@ -37,7 +37,7 @@ export function Field({ label, icon: Icon, error, type = "text", ...props }) {
           className={`w-full rounded-xl border bg-white/5 py-3 text-sm outline-none transition placeholder:text-slate-500 focus:ring-2 ${
             Icon ? "pl-11" : "pl-4"
           } ${isPw ? "pr-11" : "pr-4"} ${
-            error ? "border-rose-400/70 focus:ring-rose-400/30" : "border-white/10 focus:border-indigo-400 focus:ring-indigo-400/30"
+            error ? "border-rose-400/70 focus:ring-rose-400/30" : "border-white/10 focus:border-[#F5D66E] focus:ring-[#F5D66E]/30"
           }`}
           {...props}
         />
@@ -62,7 +62,7 @@ export function Field({ label, icon: Icon, error, type = "text", ...props }) {
 
 export function Button({ loading, children, variant = "primary", className = "", ...p }) {
   const styles = {
-    primary: "bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-lg shadow-indigo-500/25",
+    primary: "bg-[#F5D66E] text-[#080808] hover:bg-[#e8c658] shadow-lg shadow-[#F5D66E]/20",
     danger: "bg-gradient-to-r from-rose-500 to-orange-500 text-white shadow-lg shadow-rose-500/25",
     ghost: "bg-white/5 text-slate-200 border border-white/10 hover:bg-white/10",
   };

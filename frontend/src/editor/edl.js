@@ -33,6 +33,7 @@ export function createInitialEdl(mediaInfo = {}) {
       muted: false,
       fadeIn: 0, // seconds
       fadeOut: 0, // seconds
+      extraTrack: null, // { name, url, file, volume, startAt, loop }
     },
     textOverlays: [],
     blurRegions: [],

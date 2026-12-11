@@ -1,21 +1,27 @@
 import { useState } from "react";
 import { Outlet } from "react-router-dom";
-import Navbar from "./Navbar";
+import Sidebar from "../components/ui/Sidebar";
+import Header from "../components/ui/Header";
 
 export default function AppLayout() {
   const [refreshKey, setRefreshKey] = useState(0);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const bumpRefresh = () => setRefreshKey((k) => k + 1);
 
   return (
-    <div className="relative min-h-screen">
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-40 left-1/4 h-96 w-96 animate-blob rounded-full bg-indigo-600/20 blur-3xl" />
-        <div className="absolute bottom-0 right-0 h-96 w-96 animate-blob rounded-full bg-violet-600/15 blur-3xl [animation-delay:5s]" />
+    <div className="min-h-screen bg-[#080808] text-white">
+      <Sidebar collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} />
+      <div className={`flex min-h-screen w-full flex-col transition-all duration-300 ${collapsed ? "md:pl-16" : "md:pl-64"}`}>
+        <Header
+          onMenuToggle={() => setCollapsed((p) => !p)}
+          onMobileMenuToggle={() => setMobileOpen((p) => !p)}
+          mobileOpen={mobileOpen}
+        />
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+          <Outlet context={{ refreshKey, bumpRefresh }} />
+        </main>
       </div>
-      <Navbar />
-      <main className="relative mx-auto max-w-6xl px-5 py-8">
-        <Outlet context={{ refreshKey, bumpRefresh }} />
-      </main>
     </div>
   );
 }
