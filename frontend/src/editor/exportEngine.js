@@ -124,12 +124,22 @@ async function renderEditedAudioBuffer(blob, edl) {
     masterGain.connect(offline.destination);
 
     for (const seg of layouts) {
+      if (seg.muted) continue;
+      const segGain = offline.createGain();
+      const vol = Math.max(0, Math.min(2, Number(seg.volume) ?? 1));
+      segGain.gain.setValueAtTime(vol, 0);
+      segGain.connect(masterGain);
+
+      const segSpeed = seg.speed || 1;
       const src = offline.createBufferSource();
       src.buffer = sourceBuffer;
-      src.connect(masterGain);
+      src.playbackRate.setValueAtTime(segSpeed, 0);
+      src.connect(segGain);
       const offset = Math.max(0, Math.min(seg.sourceStart, sourceBuffer.duration - 0.01));
-      const dur = Math.max(0.01, Math.min(seg.duration, sourceBuffer.duration - offset));
-      src.start(seg.editedStart, offset, dur);
+      const maxSourceDur = Math.max(0.01, sourceBuffer.duration - offset);
+      const playEditedDur = Math.max(0.01, Math.min(seg.duration, maxSourceDur / segSpeed));
+      src.start(seg.editedStart, offset);
+      src.stop(seg.editedStart + playEditedDur);
     }
   }
 
@@ -269,7 +279,8 @@ async function exportWithWebCodecs({
   videoCodec = verifiedCodec;
 
   onProgress?.({ percent: 2, stage: "Preparing audio track..." });
-  const audioBuffer = mediaInfo.hasAudio ? await renderEditedAudioBuffer(sourceBlob, edl) : null;
+  const hasAnyExportAudio = Boolean(mediaInfo.hasAudio || edl?.audio?.extraTrack?.file);
+  const audioBuffer = hasAnyExportAudio ? await renderEditedAudioBuffer(sourceBlob, edl) : null;
   if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
 
   const hasEncodedAudio = Boolean(audioBuffer && formatCap.audioCodec);
@@ -539,8 +550,10 @@ async function exportWithMediaRecorder({
 
     for (let idx = 0; idx < layouts.length; idx++) {
       const seg = layouts[idx];
+      const segSpeed = seg.speed || 1;
       if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
       await seekVideo(video, seg.sourceStart);
+      video.playbackRate = segSpeed;
       if (audioCtx && audioCtx.state === "suspended") await audioCtx.resume();
 
       await new Promise((resolveSeg, rejectSeg) => {
@@ -562,7 +575,7 @@ async function exportWithMediaRecorder({
             return;
           }
           const curSrc = video.currentTime;
-          const local = Math.max(0, curSrc - seg.sourceStart);
+          const local = Math.max(0, (curSrc - seg.sourceStart) / segSpeed);
           const editedTime = seg.editedStart + Math.min(seg.duration, local);
 
           if (gainNode && audioCtx) {
@@ -594,7 +607,7 @@ async function exportWithMediaRecorder({
             stage: `Recording edited stream (${Math.round(editedTime)}s / ${Math.round(totalDuration)}s)...`,
           });
 
-          if (curSrc >= seg.sourceEnd - 0.02 || video.ended) {
+          if (curSrc >= seg.sourceEnd - 0.02 * segSpeed || video.ended) {
             finishSeg();
             return;
           }
@@ -619,7 +632,7 @@ async function exportWithMediaRecorder({
       height,
       fps: exportFps,
       duration: totalDuration,
-      hasAudio: Boolean(mediaInfo.hasAudio && !edl.audio?.muted),
+      hasAudio: Boolean((mediaInfo.hasAudio && !edl.audio?.muted) || edl?.audio?.extraTrack?.file),
     };
   } finally {
     cancelAnimationFrame(rafId);

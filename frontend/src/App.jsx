@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Toaster } from "react-hot-toast";
 import { Loader2 } from "lucide-react";
@@ -6,12 +6,11 @@ import { useAuth } from "./AuthContext";
 import AppLayout from "./components/AppLayout";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
-
-const Dashboard = lazy(() => import("./pages/Dashboard"));
-const EditorPage = lazy(() => import("./pages/EditorPage"));
-const LibraryPage = lazy(() => import("./pages/LibraryPage"));
-const FavoritesPage = lazy(() => import("./pages/FavoritesPage"));
-const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+import Dashboard from "./pages/Dashboard";
+import EditorPage from "./pages/EditorPage";
+import LibraryPage from "./pages/LibraryPage";
+import FavoritesPage from "./pages/FavoritesPage";
+import SettingsPage from "./pages/SettingsPage";
 
 const Splash = () => (
   <div className="grid min-h-screen place-items-center">

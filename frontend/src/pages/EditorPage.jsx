@@ -24,6 +24,8 @@ export default function EditorPage() {
   const { user } = useAuth();
   const outlet = useOutletContext();
   const refreshKey = outlet?.refreshKey ?? 0;
+  const immersive = outlet?.editorImmersive ?? false;
+  const setImmersive = outlet?.setEditorImmersive;
 
   const [items, setItems] = useState(null);
   const [thumbUrls, setThumbUrls] = useState({});
@@ -120,13 +122,17 @@ export default function EditorPage() {
       );
     }
     return (
-      <VideoEditor
-        key={activeRecording.id || id}
-        recording={activeRecording}
-        onBack={() => navigate("/editor")}
-        onSavedToLibrary={() => outlet?.bumpRefresh?.()}
-        onOpenRecording={handleOpenEditor}
-      />
+      <div className="fixed inset-0 z-50 overflow-hidden bg-[#080808]">
+        <VideoEditor
+          key={activeRecording.id || id}
+          recording={activeRecording}
+          onBack={() => navigate("/editor")}
+          onSavedToLibrary={() => outlet?.bumpRefresh?.()}
+          onOpenRecording={handleOpenEditor}
+          immersive={immersive}
+          setImmersive={setImmersive}
+        />
+      </div>
     );
   }
 
@@ -197,26 +203,14 @@ export default function EditorPage() {
                 whileHover={{ y: -3 }}
                 className="rounded-[12px] border border-[#303030] bg-[#202020] overflow-hidden flex flex-col transition-all duration-200 hover:border-[#F5D66E]/40 hover:shadow-[0_0_24px_rgba(245,214,110,0.12)]"
               >
-                <div className="relative aspect-video w-full overflow-hidden bg-[#15191e]">
-                  {thumbUrl ? (
-                    <video
-                      src={`${thumbUrl}#t=0.1`}
-                      preload="metadata"
-                      muted
-                      playsInline
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="grid h-full w-full place-items-center bg-[#15191e] text-[#525252]">
-                      <Film size={32} />
-                    </div>
-                  )}
-                  <div className="absolute right-2.5 top-2.5 flex items-center gap-1.5">
-                    <span className="rounded-[6px] bg-black/65 px-2 py-0.5 text-[11px] font-bold text-[#A3A3A3] backdrop-blur-sm">
+                <div className="flex items-center justify-between border-b border-[#303030] bg-[#181818] px-4 py-2.5">
+                  <Film size={16} className="text-[#F5D66E]" />
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded-[6px] bg-black/65 px-2 py-0.5 text-[11px] font-bold text-[#A3A3A3]">
                       {format}
                     </span>
                     {rec.quality && (
-                      <span className="rounded-[6px] bg-[#303030]/80 px-2 py-0.5 text-[11px] font-bold text-[#A3A3A3] backdrop-blur-sm border border-[#303030]">
+                      <span className="rounded-[6px] bg-[#303030]/80 px-2 py-0.5 text-[11px] font-bold text-[#A3A3A3] border border-[#303030]">
                         {rec.quality.toUpperCase()}
                       </span>
                     )}

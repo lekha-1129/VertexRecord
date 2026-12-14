@@ -98,7 +98,7 @@ function MediaLibraryPanel({ currentRecordingId, onOpenRecording }) {
   return (
     <aside
       aria-label="Media library"
-      className="flex max-h-72 w-full shrink-0 flex-col border-b border-[#343434] bg-[#171717] lg:max-h-none lg:w-60 lg:border-b-0 lg:border-r xl:w-64"
+      className="flex h-full w-full shrink-0 flex-col overflow-hidden bg-[#171717]"
     >
       <div className="border-b border-[#343434] p-3">
         <div className="mb-3 flex items-center justify-between">
@@ -139,7 +139,7 @@ function MediaLibraryPanel({ currentRecordingId, onOpenRecording }) {
         </select>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+      <div className="min-h-0 flex-1 overflow-y-auto p-2.5 [scrollbar-width:thin] [scrollbar-color:#343434_transparent]">
         {items === null && !error && (
           <div className="grid place-items-center py-10 text-[#A1A1AA]">
             <Loader2 size={20} className="animate-spin text-[#F5D66E]" />
@@ -151,7 +151,7 @@ function MediaLibraryPanel({ currentRecordingId, onOpenRecording }) {
             {search ? "No media matches your search." : "Save a recording to make it available here."}
           </p>
         )}
-        <div className="space-y-2">
+        <div className="grid grid-cols-2 gap-2">
           {visibleItems.map((recording) => {
             const active = String(recording.id) === String(currentRecordingId);
             return (
@@ -160,7 +160,7 @@ function MediaLibraryPanel({ currentRecordingId, onOpenRecording }) {
                 type="button"
                 onClick={() => open(recording)}
                 disabled={!onOpenRecording || openingId !== null || active}
-                className={`w-full rounded-xl border p-2 text-left transition ${
+                className={`w-full rounded-lg border p-1.5 text-left transition ${
                   active
                     ? "border-[#F5D66E]/70 bg-[#F5D66E]/10"
                     : "border-transparent bg-[#202020] hover:border-[#454545] hover:bg-[#292929]"
@@ -170,13 +170,13 @@ function MediaLibraryPanel({ currentRecordingId, onOpenRecording }) {
                   src={recording.storage_path ? thumbUrls[recording.storage_path] : null}
                   title={recording.title}
                 />
-                <div className="mt-2 flex items-start justify-between gap-2">
-                  <span className={`line-clamp-2 text-xs font-semibold ${active ? "text-[#F5D66E]" : "text-[#F5F5F5]"}`}>
+                <div className="mt-1.5 flex items-center justify-between gap-1">
+                  <span className={`truncate text-[11px] font-semibold ${active ? "text-[#F5D66E]" : "text-[#F5F5F5]"}`}>
                     {recording.title}
                   </span>
-                  {openingId === recording.id && <Loader2 size={13} className="shrink-0 animate-spin text-[#F5D66E]" />}
+                  {openingId === recording.id && <Loader2 size={12} className="shrink-0 animate-spin text-[#F5D66E]" />}
                 </div>
-                <span className="mt-1 block text-[10px] text-[#888]">
+                <span className="mt-0.5 block text-[10px] text-[#888]">
                   {fmtDuration(recording.duration_seconds || 0)} · {recording.quality?.toUpperCase() || "VIDEO"}
                 </span>
               </button>

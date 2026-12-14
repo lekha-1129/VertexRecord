@@ -18,6 +18,7 @@ import {
   toEditorRecording,
 } from "../utils/recordingsApi";
 import { toggleFavorite, fetchUserFavoriteIds } from "../utils/favoritesApi";
+import { recordDownload, recordView } from "../utils/recordingStats";
 import { Button } from "../components/ui/Button";
 import { EmptyState, PageLoading } from "../components/ui/Common";
 import toast from "react-hot-toast";
@@ -118,6 +119,7 @@ export default function LibraryPage() {
     try {
       const blob = await fetchRecordingBlob(rec);
       setPlayer({ rec, url: URL.createObjectURL(blob) });
+      recordView(user?.id, rec.id);
     } catch (e) {
       toast.error(e?.message || errMsg(e));
     } finally {
@@ -147,6 +149,7 @@ export default function LibraryPage() {
       a.href = url;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
+      recordDownload(user?.id, rec.id);
       toast.success("Download started");
     } catch (e) {
       toast.error(e?.message || errMsg(e));
@@ -229,7 +232,7 @@ export default function LibraryPage() {
   }
 
   return (
-    <section className="space-y-6">
+    <section className="w-full space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-baseline gap-3">
           <h1 className="text-3xl font-extrabold tracking-tight text-white">Library</h1>

@@ -42,10 +42,87 @@ export function seekVideo(video, time) {
   });
 }
 
+export function computeWaveformPeaks(audioBuffer, binCount = 96) {
+  if (!audioBuffer || !audioBuffer.numberOfChannels || !audioBuffer.length) return [];
+  const channels = audioBuffer.numberOfChannels;
+  const totalLen = audioBuffer.length;
+  const bins = Math.max(8, Math.min(binCount, totalLen));
+  const step = Math.max(1, Math.floor(totalLen / bins));
+  const chData = [];
+  for (let c = 0; c < channels; c++) chData.push(audioBuffer.getChannelData(c));
+
+  const peaks = new Array(bins).fill(0);
+  let maxPeak = 0.001;
+  for (let i = 0; i < bins; i++) {
+    const start = i * step;
+    const end = Math.min(totalLen, start + step);
+    let peak = 0;
+    const stride = Math.max(1, Math.floor((end - start) / 48));
+    for (let j = start; j < end; j += stride) {
+      for (let c = 0; c < channels; c++) {
+        const v = Math.abs(chData[c][j]);
+        if (v > peak) peak = v;
+      }
+    }
+    peaks[i] = peak;
+    if (peak > maxPeak) maxPeak = peak;
+  }
+  return peaks.map((p) => Number(Math.min(1, p / maxPeak).toFixed(3)));
+}
+
+export async function probeAudioFile(file) {
+  if (!file) return { duration: 0, peaks: [] };
+  let duration = 0;
+  let peaks = [];
+
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if ((OAC || AC) && file.size <= 150 * 1024 * 1024) {
+    let ctx = null;
+    try {
+      ctx = OAC ? new OAC(1, 1, 44100) : new AC();
+      const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
+      duration = Number((decoded.duration || 0).toFixed(3));
+      peaks = computeWaveformPeaks(decoded, 96);
+    } catch {
+      // Fall through to <audio> element metadata duration probe
+    } finally {
+      if (ctx && typeof ctx.close === "function") {
+        await ctx.close().catch(() => {});
+      }
+    }
+  }
+
+  if (!duration || !Number.isFinite(duration)) {
+    const url = URL.createObjectURL(file);
+    const el = document.createElement("audio");
+    el.preload = "metadata";
+    try {
+      duration = await new Promise((resolve) => {
+        const done = () => {
+          el.removeEventListener("loadedmetadata", done);
+          el.removeEventListener("error", done);
+          resolve(Number.isFinite(el.duration) && el.duration > 0 ? Number(el.duration.toFixed(3)) : 0);
+        };
+        el.addEventListener("loadedmetadata", done);
+        el.addEventListener("error", done);
+        el.src = url;
+        setTimeout(done, 2500);
+      });
+    } finally {
+      el.removeAttribute("src");
+      el.load();
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  return { duration, peaks };
+}
+
 export async function probeVideoBlob(blob, fallbackMeta = {}) {
   const url = URL.createObjectURL(blob);
   const video = document.createElement("video");
-  video.preload = "metadata";
+  video.preload = "auto";
   video.muted = true;
   video.playsInline = true;
 
@@ -94,32 +171,78 @@ export async function probeVideoBlob(blob, fallbackMeta = {}) {
     const width = video.videoWidth || Number(fallbackMeta.width) || 1280;
     const height = video.videoHeight || Number(fallbackMeta.height) || 720;
 
-    // Detect if an audio track is present without keeping decoded PCM in memory
+    // Detect if an audio track is present & extract waveform peaks cleanly without user-gesture traps
     let hasAudio = false;
-    if (typeof video.mozHasAudio === "boolean") {
-      hasAudio = video.mozHasAudio;
+    let audioPeaks = [];
+
+    if (typeof video.mozHasAudio === "boolean" && video.mozHasAudio) {
+      hasAudio = true;
     } else if (video.audioTracks && video.audioTracks.length > 0) {
       hasAudio = true;
-    } else if (typeof AudioContext !== "undefined" || typeof webkitAudioContext !== "undefined") {
+    }
+
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if ((OAC || AC) && blob.size <= 150 * 1024 * 1024) {
+      let ctx = null;
       try {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        const ctx = new AC();
-        try {
-          // Only decode first slice if huge, or full buffer for reasonable sizes (< 150 MB)
-          if (blob.size <= 150 * 1024 * 1024) {
-            const buf = await blob.arrayBuffer();
-            const decoded = await ctx.decodeAudioData(buf);
-            hasAudio = decoded.numberOfChannels > 0 && decoded.length > 0;
-          } else {
-            hasAudio = true; // Assume possible audio for very large blobs; handled gracefully during export
-          }
-        } catch {
-          hasAudio = false;
-        } finally {
-          await ctx.close().catch(() => {});
+        ctx = OAC ? new OAC(1, 1, 44100) : new AC();
+        const buf = await blob.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(buf);
+        if (decoded.numberOfChannels > 0 && decoded.length > 0) {
+          hasAudio = true;
+          audioPeaks = computeWaveformPeaks(decoded, 96);
         }
       } catch {
-        hasAudio = false;
+        // Container decode failed in decodeAudioData; fall back to <video> element probing below
+      } finally {
+        if (ctx && typeof ctx.close === "function") {
+          await ctx.close().catch(() => {});
+        }
+      }
+    } else if (blob.size > 150 * 1024 * 1024) {
+      hasAudio = true;
+    }
+
+    // Chromium fallback: captureStream() and webkitAudioDecodedByteCount work on MP4/WebM/MKV containers
+    if (!hasAudio) {
+      try {
+        if (video.readyState < 2) {
+          await new Promise((resolve) => {
+            const finish = () => {
+              video.removeEventListener("loadeddata", finish);
+              video.removeEventListener("error", finish);
+              resolve();
+            };
+            video.addEventListener("loadeddata", finish);
+            video.addEventListener("error", finish);
+            setTimeout(finish, 1200);
+          });
+        }
+        const capStream = typeof video.captureStream === "function"
+          ? video.captureStream()
+          : typeof video.mozCaptureStream === "function"
+          ? video.mozCaptureStream()
+          : null;
+        if (capStream && capStream.getAudioTracks().length > 0) {
+          hasAudio = true;
+          capStream.getTracks().forEach((t) => t.stop());
+        } else if (typeof video.webkitAudioDecodedByteCount === "number") {
+          if (video.webkitAudioDecodedByteCount > 0) {
+            hasAudio = true;
+          } else {
+            try {
+              await video.play();
+              await new Promise((r) => setTimeout(r, 90));
+              video.pause();
+            } catch { /* muted autoplay fallback */ }
+            if (video.webkitAudioDecodedByteCount > 0) {
+              hasAudio = true;
+            }
+          }
+        }
+      } catch {
+        // Leave hasAudio false if all detection strategies found zero audio
       }
     }
 
@@ -129,6 +252,7 @@ export async function probeVideoBlob(blob, fallbackMeta = {}) {
       height,
       fps: Number(fallbackMeta.fps) || 30,
       hasAudio,
+      audioPeaks,
       mimeType: blob.type || fallbackMeta.mimeType || "video/webm",
       size: blob.size,
       cursorEvents: fallbackMeta.cursorEvents || null,

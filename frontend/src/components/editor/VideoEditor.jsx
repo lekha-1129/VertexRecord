@@ -18,6 +18,7 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Plus,
   Trash2,
   Type,
   Undo2,
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 import { fmtBytes } from "../../constants";
 import {
+  SPEED_PRESETS,
   createHistory,
   createInitialEdl,
   deleteSegmentById,
@@ -33,10 +35,13 @@ import {
   formatTimestamp,
   getEditedDuration,
   getSegmentLayouts,
+  normalizeSegmentSpeed,
   pushHistory,
   redoHistory,
+  sourceTimeToEdited,
   splitSegmentAt,
   undoHistory,
+  updateSegmentSpeed,
 } from "../../editor/edl";
 import { computeExportDimensions } from "../../editor/exportEngine";
 import {
@@ -66,9 +71,12 @@ const SIDEBAR_TOOLS = [
 
 export default function VideoEditor({
   recording, // { blob, url, duration, width, height, quality, fps, title, cursorEvents }
+  project = null,
   onBack,
   onSavedToLibrary,
   onOpenRecording,
+  immersive = false,
+  setImmersive,
 }) {
   const [title, setTitle] = useState(
     () => recording?.title || `Recording ${new Date().toISOString().slice(0, 16).replace("T", " ")}`
@@ -113,6 +121,57 @@ export default function VideoEditor({
   const [zoom, setZoom] = useState(1);
   const [exportOpen, setExportOpen] = useState(false);
 
+  const loadPanelBool = (key, defaultValue) => {
+    try {
+      const stored = localStorage.getItem(key);
+      return stored === null ? defaultValue : stored === "true";
+    } catch {
+      return defaultValue;
+    }
+  };
+
+  const loadPanelHeight = (key) => {
+    try {
+      const n = Number(localStorage.getItem(key));
+      return Number.isFinite(n) && n > 0 ? Math.max(202, n) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const [mediaPanelOpen, setMediaPanelOpen] = useState(() => loadPanelBool("vr_editor_media_panel", true));
+  const [inspectorOpen, setInspectorOpen] = useState(() => loadPanelBool("vr_editor_inspector", true));
+  const [timelineOpen, setTimelineOpen] = useState(() => loadPanelBool("vr_editor_timeline", true));
+  const [timelineHeight, setTimelineHeight] = useState(() => loadPanelHeight("vr_editor_timeline_height"));
+  const [resizingTimeline, setResizingTimeline] = useState(false);
+
+  const timelineWrapperRef = useRef(null);
+  const timelineHeightRef = useRef(timelineHeight);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("vr_editor_media_panel", String(mediaPanelOpen));
+    } catch {}
+  }, [mediaPanelOpen]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("vr_editor_inspector", String(inspectorOpen));
+    } catch {}
+  }, [inspectorOpen]);
+
+  useEffect(() => {
+    if (timelineHeight !== null) {
+      try {
+        localStorage.setItem("vr_editor_timeline_height", String(timelineHeight));
+      } catch {}
+    }
+  }, [timelineHeight]);
+
+  useEffect(() => {
+    timelineHeightRef.current = timelineHeight;
+  }, [timelineHeight]);
+
   const [silenceHint, setSilenceHint] = useState("");
   const [analyzingSilence, setAnalyzingSilence] = useState(false);
 
@@ -120,6 +179,7 @@ export default function VideoEditor({
   const extraAudioRef = useRef(null);
   const canvasRef = useRef(null);
   const previewStageRef = useRef(null);
+  const editorRef = useRef(null);
   const audioCtxRef = useRef(null);
   const gainNodeRef = useRef(null);
   const mediaSourceConnectedRef = useRef(false);
@@ -138,6 +198,36 @@ export default function VideoEditor({
     }
     return computeExportDimensions(srcW, srcH, activeEdl.crop, "original");
   }, [mediaInfo?.width, mediaInfo?.height, recording?.width, recording?.height, activeEdl.crop, isEditingCropBounds]);
+
+  const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = previewStageRef.current;
+    if (!el || loadingMedia) return;
+    const measure = () => {
+      setStageSize({ w: el.clientWidth, h: el.clientHeight });
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [loadingMedia]);
+
+  const canvasBoxStyle = useMemo(() => {
+    const ratio = previewDims.width / Math.max(1, previewDims.height);
+    if (!stageSize.w || !stageSize.h) {
+      return { aspectRatio: `${previewDims.width} / ${previewDims.height}`, maxWidth: "100%", maxHeight: "100%" };
+    }
+    if (stageSize.w / stageSize.h > ratio) {
+      const h = stageSize.h;
+      return { width: `${Math.floor(h * ratio)}px`, height: `${Math.floor(h)}px` };
+    }
+    const w = stageSize.w;
+    return { width: `${Math.floor(w)}px`, height: `${Math.floor(w / ratio)}px` };
+  }, [stageSize.w, stageSize.h, previewDims.width, previewDims.height]);
 
   // Warn before closing tab with active edits
   useEffect(() => {
@@ -204,13 +294,35 @@ export default function VideoEditor({
     return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
 
-  const ensureAudioGraph = useCallback(() => {
+  // Ensure added device audio element reloads when source URL changes
+  useEffect(() => {
+    const el = extraAudioRef.current;
+    if (!el) return;
+    el.load();
+  }, [activeEdl.audio?.extraTrack?.url]);
+
+  const ensureAudioGraph = useCallback(async () => {
     const video = videoRef.current;
-    if (!video || mediaSourceConnectedRef.current) return;
+    if (!video) return;
+    const needsBoostOrFade =
+      (activeEdl.audio?.volume ?? 1) > 1 ||
+      (activeEdl.audio?.fadeIn || 0) > 0 ||
+      (activeEdl.audio?.fadeOut || 0) > 0 ||
+      activeSegments.some((s) => (s.volume ?? 1) > 1);
+
+    if (audioCtxRef.current?.state === "suspended") {
+      await audioCtxRef.current.resume().catch(() => {});
+    }
+    if (mediaSourceConnectedRef.current || !needsBoostOrFade) return;
+
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try {
-      const ctx = new AC();
+      const ctx = audioCtxRef.current || new AC();
+      if (ctx.state === "suspended") {
+        await ctx.resume().catch(() => {});
+      }
+      if (ctx.state !== "running") return; // Never trap <video> inside a suspended AudioContext
       const src = ctx.createMediaElementSource(video);
       const gain = ctx.createGain();
       src.connect(gain);
@@ -221,15 +333,58 @@ export default function VideoEditor({
     } catch {
       // Fallback to native <video> volume if MediaElementSource fails
     }
-  }, []);
+  }, [activeEdl.audio?.volume, activeEdl.audio?.fadeIn, activeEdl.audio?.fadeOut, activeSegments]);
+
+  const syncExtraAudioAt = useCallback(
+    (tEdited, playNow = false) => {
+      const extraAudio = extraAudioRef.current;
+      const extra = activeEdl.audio?.extraTrack;
+      if (!extraAudio || !extra?.url) return;
+
+      const startAt = Number(extra.startAt) || 0;
+      const offset = tEdited - startAt;
+      const trackDur =
+        Number.isFinite(extraAudio.duration) && extraAudio.duration > 0
+          ? extraAudio.duration
+          : Number(extra.duration) || 0;
+      const rawExtraVol = extra.volume ?? 1;
+      const safeExtraVol = Number.isFinite(Number(rawExtraVol)) ? Number(rawExtraVol) : 1;
+      const effVol = Math.max(0, Math.min(1, (Number(previewVolume) || 0) * safeExtraVol));
+      extraAudio.muted = Boolean(previewMuted || safeExtraVol === 0);
+      extraAudio.volume = effVol;
+
+      if (offset < 0 || (!extra.loop && trackDur > 0 && offset >= trackDur)) {
+        if (!extraAudio.paused) extraAudio.pause();
+        return;
+      }
+
+      const target = extra.loop && trackDur > 0 ? offset % trackDur : offset;
+      if (extraAudio.readyState >= 1 && Math.abs((extraAudio.currentTime || 0) - target) > 0.25) {
+        try {
+          extraAudio.currentTime = Math.max(0, target);
+        } catch {}
+      }
+      if (playNow && extraAudio.paused) {
+        extraAudio.play().catch(() => {});
+      }
+    },
+    [activeEdl.audio?.extraTrack, previewMuted, previewVolume]
+  );
 
   const updateLiveAudioGain = useCallback(
     (tEdited) => {
       const video = videoRef.current;
-      const effMuted = previewMuted || activeEdl.audio.muted;
+      const mappedSeg = editedTimeToSource(activeSegments, tEdited)?.segment;
+      const segMuted = Boolean(mappedSeg?.muted);
+      const rawSegVol = mappedSeg?.volume ?? 1;
+      const segVol = segMuted ? 0 : Math.max(0, Math.min(2, Number.isFinite(Number(rawSegVol)) ? Number(rawSegVol) : 1));
+      const rawEdlVol = activeEdl.audio.volume ?? 1;
+      const edlVol = Number.isFinite(Number(rawEdlVol)) ? Number(rawEdlVol) : 1;
+      const safePreviewVol = Number.isFinite(Number(previewVolume)) ? Number(previewVolume) : 1;
+      const effMuted = previewMuted || activeEdl.audio.muted || segMuted;
       const baseVol = effMuted
         ? 0
-        : Math.max(0, Math.min(2, previewVolume * (activeEdl.audio.volume ?? 1)));
+        : Math.max(0, Math.min(2, safePreviewVol * edlVol * segVol));
 
       let gain = baseVol;
       const dur = Math.max(0.01, editedDuration);
@@ -241,29 +396,41 @@ export default function VideoEditor({
         fadeOut *= ratio;
       }
       if (fadeIn > 0.01 && tEdited < fadeIn) {
-        gain *= tEdited / fadeIn;
+        gain *= Math.max(0, tEdited / fadeIn);
       }
       if (fadeOut > 0.01 && tEdited > dur - fadeOut) {
         gain *= Math.max(0, (dur - tEdited) / fadeOut);
       }
+      const safeGain = Number.isFinite(gain) ? Math.max(0, gain) : 1;
 
-      if (gainNodeRef.current && audioCtxRef.current) {
-        gainNodeRef.current.gain.setValueAtTime(Math.max(0, gain), audioCtxRef.current.currentTime);
-        if (video) video.muted = false;
+      const ctxRunning = audioCtxRef.current?.state === "running";
+      if (gainNodeRef.current && ctxRunning) {
+        gainNodeRef.current.gain.setValueAtTime(safeGain, audioCtxRef.current.currentTime);
+        if (video) {
+          video.muted = false;
+          video.volume = 1;
+        }
       } else if (video) {
         video.muted = effMuted;
-        video.volume = Math.max(0, Math.min(1, gain));
+        video.volume = Math.max(0, Math.min(1, safeGain));
       }
 
       const extraAudio = extraAudioRef.current;
       const extra = activeEdl.audio?.extraTrack;
       if (extraAudio && extra) {
-        extraAudio.muted = previewMuted;
-        extraAudio.volume = Math.max(0, Math.min(1, previewVolume * (extra.volume ?? 1)));
+        const rawExtraVol = extra.volume ?? 1;
+        const safeExtraVol = Number.isFinite(Number(rawExtraVol)) ? Number(rawExtraVol) : 1;
+        extraAudio.muted = Boolean(previewMuted || safeExtraVol === 0);
+        extraAudio.volume = Math.max(0, Math.min(1, safePreviewVol * safeExtraVol));
       }
     },
-    [previewMuted, previewVolume, activeEdl.audio, editedDuration]
+    [previewMuted, previewVolume, activeEdl.audio, activeSegments, editedDuration]
   );
+
+  // Sync live volume/mute changes immediately even mid-playback
+  useEffect(() => {
+    updateLiveAudioGain(editedTime);
+  }, [previewMuted, previewVolume, activeEdl.audio, updateLiveAudioGain]);
 
   const drawCurrentFrame = useCallback(
     (tEdited, tSource) => {
@@ -298,12 +465,13 @@ export default function VideoEditor({
       seekingRef.current = true;
       try {
         await seekVideo(video, mapped.sourceTime);
+        syncExtraAudioAt(mapped.clampedEditedTime, false);
         drawCurrentFrame(mapped.clampedEditedTime, mapped.sourceTime);
       } finally {
         seekingRef.current = false;
       }
     },
-    [activeSegments, sourceUrl, drawCurrentFrame]
+    [activeSegments, sourceUrl, drawCurrentFrame, syncExtraAudioAt]
   );
 
   // Redraw when EDL or canvas dimensions change while paused
@@ -332,11 +500,6 @@ export default function VideoEditor({
       const video = videoRef.current;
       if (!video || !activeSegments.length) return;
 
-      ensureAudioGraph();
-      if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
-        await audioCtxRef.current.resume().catch(() => {});
-      }
-
       const startAt =
         typeof fromEditedTime === "number"
           ? fromEditedTime
@@ -344,26 +507,18 @@ export default function VideoEditor({
           ? 0
           : editedTime;
 
-      const layouts = getSegmentLayouts(activeSegments);
       const mapped = editedTimeToSource(activeSegments, startAt);
       segIndexRef.current = Math.max(0, mapped.segmentIndex);
       setEditedTime(mapped.clampedEditedTime);
 
-      await seekVideo(video, mapped.sourceTime);
+      // Prime user-activated media playback synchronously BEFORE awaiting async seekVideo/resume
       updateLiveAudioGain(mapped.clampedEditedTime);
-
-      const extraAudio = extraAudioRef.current;
-      const extra = activeEdl.audio?.extraTrack;
-      if (extraAudio && extra?.url) {
-        const offset = mapped.clampedEditedTime - (Number(extra.startAt) || 0);
-        if (offset >= 0) {
-          extraAudio.currentTime = extra.loop && extraAudio.duration ? offset % extraAudio.duration : offset;
-          extraAudio.play().catch(() => {});
-        } else {
-          extraAudio.pause();
-          extraAudio.currentTime = 0;
-        }
-      }
+      syncExtraAudioAt(mapped.clampedEditedTime, true);
+      await ensureAudioGraph();
+      await seekVideo(video, mapped.sourceTime);
+      video.playbackRate = mapped.segment?.speed || 1;
+      updateLiveAudioGain(mapped.clampedEditedTime);
+      syncExtraAudioAt(mapped.clampedEditedTime, true);
 
       isPlayingRef.current = true;
       setIsPlaying(true);
@@ -380,8 +535,13 @@ export default function VideoEditor({
           return;
         }
 
+        const segSpeed = curSeg.speed || 1;
+        if (Math.abs(vid.playbackRate - segSpeed) > 0.01) {
+          vid.playbackRate = segSpeed;
+        }
+
         const srcT = vid.currentTime;
-        if (!seekingRef.current && (srcT >= curSeg.sourceEnd - 0.025 || vid.ended)) {
+        if (!seekingRef.current && (srcT >= curSeg.sourceEnd - 0.025 * segSpeed || vid.ended)) {
           const nextIdx = segIndexRef.current + 1;
           if (nextIdx < curLayouts.length) {
             segIndexRef.current = nextIdx;
@@ -391,10 +551,12 @@ export default function VideoEditor({
             await seekVideo(vid, nextSeg.sourceStart);
             seekingRef.current = false;
             if (!isPlayingRef.current) return;
+            vid.playbackRate = nextSeg.speed || 1;
             await vid.play().catch(() => {});
             const nextEdited = nextSeg.editedStart;
             setEditedTime(nextEdited);
             updateLiveAudioGain(nextEdited);
+            syncExtraAudioAt(nextEdited, true);
             drawCurrentFrame(nextEdited, nextSeg.sourceStart);
             rafRef.current = requestAnimationFrame(loop);
             return;
@@ -406,16 +568,18 @@ export default function VideoEditor({
           }
         }
 
-        const local = Math.max(0, Math.min(curSeg.duration, srcT - curSeg.sourceStart));
+        const local = Math.max(0, Math.min(curSeg.duration, (srcT - curSeg.sourceStart) / segSpeed));
         const curEdited = curSeg.editedStart + local;
         setEditedTime(curEdited);
         updateLiveAudioGain(curEdited);
+        syncExtraAudioAt(curEdited, true);
         drawCurrentFrame(curEdited, srcT);
         rafRef.current = requestAnimationFrame(loop);
       };
 
       try {
         await video.play();
+        syncExtraAudioAt(mapped.clampedEditedTime, true);
         rafRef.current = requestAnimationFrame(loop);
       } catch {
         stopPlayback();
@@ -427,6 +591,7 @@ export default function VideoEditor({
       editedDuration,
       ensureAudioGraph,
       updateLiveAudioGain,
+      syncExtraAudioAt,
       drawCurrentFrame,
       stopPlayback,
     ]
@@ -509,12 +674,34 @@ export default function VideoEditor({
   const handleResetTrim = useCallback(() => {
     if (!mediaInfo) return;
     stopPlayback();
-    const full = [{ id: "seg-initial", sourceStart: 0, sourceEnd: mediaInfo.duration }];
+    const full = [{ id: "seg-initial", sourceStart: 0, sourceEnd: mediaInfo.duration, speed: 1 }];
     commitEdl((prev) => ({ ...prev, segments: full }));
     setSelectedSegmentId("seg-initial");
     setEditedTime(0);
     toast.success("Trim selection reset");
   }, [mediaInfo, stopPlayback, commitEdl]);
+
+  const handleChangeSegmentSpeed = useCallback(
+    (segmentId, nextSpeed) => {
+      const targetId = segmentId || selectedSegmentId || edl.segments[0]?.id;
+      if (!targetId) return;
+      stopPlayback();
+      setDraftSegments(null);
+      const prevMapped = editedTimeToSource(edl.segments, editedTime);
+      const nextSegs = updateSegmentSpeed(edl.segments, targetId, nextSpeed);
+      commitEdl((prev) => ({ ...prev, segments: nextSegs }));
+      setSelectedSegmentId(targetId);
+
+      const newDur = getEditedDuration(nextSegs);
+      if (prevMapped.segmentIndex >= 0) {
+        const nextEdited = sourceTimeToEdited(nextSegs, prevMapped.segmentIndex, prevMapped.sourceTime);
+        setEditedTime(Math.max(0, Math.min(newDur, nextEdited)));
+      } else {
+        setEditedTime((t) => Math.max(0, Math.min(newDur, t)));
+      }
+    },
+    [stopPlayback, selectedSegmentId, edl.segments, editedTime, commitEdl]
+  );
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -526,6 +713,18 @@ export default function VideoEditor({
       if (e.code === "Space") {
         e.preventDefault();
         togglePlay();
+      } else if (e.code === "F11") {
+        e.preventDefault();
+        toggleFullscreen();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        if (document.fullscreenElement) {
+          try {
+            document.exitFullscreen();
+          } catch {}
+        } else if (setImmersive) {
+          setImmersive(false);
+        }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
@@ -539,10 +738,10 @@ export default function VideoEditor({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [exportOpen, togglePlay, handleUndo, handleRedo, handleSplitAtPlayhead]);
+  }, [exportOpen, togglePlay, handleUndo, handleRedo, handleSplitAtPlayhead, setImmersive]);
 
   const toggleFullscreen = () => {
-    const el = previewStageRef.current;
+    const el = editorRef.current || previewStageRef.current;
     if (!el) return;
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
@@ -585,6 +784,35 @@ export default function VideoEditor({
     seekToEditedTime(Math.max(0, Math.min(editedDuration, editedTime + direction * frameDuration)));
   };
 
+  const startTimelineResize = useCallback((e) => {
+    e.preventDefault();
+    setResizingTimeline(true);
+  }, []);
+
+  const stopTimelineResize = useCallback(() => setResizingTimeline(false), []);
+
+  const onTimelineMove = useCallback(
+    (e) => {
+      if (!resizingTimeline || !timelineWrapperRef.current) return;
+      const top = timelineWrapperRef.current.getBoundingClientRect().top;
+      const next = Math.max(202, Math.min(window.innerHeight * 0.6, e.clientY - top));
+      setTimelineHeight(next);
+    },
+    [resizingTimeline]
+  );
+
+  useEffect(() => {
+    if (!resizingTimeline) return;
+    window.addEventListener("pointermove", onTimelineMove);
+    window.addEventListener("pointerup", stopTimelineResize);
+    window.addEventListener("pointercancel", stopTimelineResize);
+    return () => {
+      window.removeEventListener("pointermove", onTimelineMove);
+      window.removeEventListener("pointerup", stopTimelineResize);
+      window.removeEventListener("pointercancel", stopTimelineResize);
+    };
+  }, [resizingTimeline, onTimelineMove, stopTimelineResize]);
+
   const handleMediaOpen = async (rec) => {
     if (!onOpenRecording || String(rec.id) === String(recording?.id)) return;
     if (history.past.length > 0 && !window.confirm("Open another recording? Unexported edits will be discarded.")) return;
@@ -593,7 +821,10 @@ export default function VideoEditor({
   };
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-[#343434] bg-[#080808] text-[#F5F5F5] shadow-2xl shadow-black/40">
+    <section
+      ref={editorRef}
+      className={`flex flex-col overflow-hidden rounded-2xl border border-[#343434] bg-[#080808] text-[#F5F5F5] shadow-2xl shadow-black/40 transition-all duration-200 ${immersive || isFullscreen ? "h-[100dvh] rounded-none border-0 shadow-none" : "h-[min(88dvh,860px)]"}`}
+    >
       {/* Hidden source <video> for frame-accurate Canvas rendering */}
       <video
         ref={videoRef}
@@ -660,6 +891,36 @@ export default function VideoEditor({
           <Button type="button" onClick={() => { stopPlayback(); setExportOpen(true); }} disabled={loadingMedia} className="!rounded-lg !px-4 !py-2 text-xs">
             <Film size={14} /> Export
           </Button>
+          <button
+            type="button"
+            onClick={() => {
+              if (setImmersive) setImmersive(!immersive);
+            }}
+            disabled={!setImmersive}
+            title={immersive ? "Exit immersive mode" : "Enter immersive mode"}
+            className="grid h-8 w-8 place-items-center rounded-lg text-[#A1A1AA] transition hover:bg-[#292929] hover:text-white disabled:opacity-30"
+          >
+            {immersive ? <Minimize size={15} /> : <Maximize size={15} />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setInspectorOpen(!inspectorOpen)}
+            title={inspectorOpen ? "Collapse properties" : "Expand properties"}
+            className="grid h-8 w-8 place-items-center rounded-lg text-[#A1A1AA] transition hover:bg-[#292929] hover:text-white"
+          >
+            {inspectorOpen ? <Minimize size={15} /> : <Plus size={15} />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (activeTool !== "media") setActiveTool("media");
+              setMediaPanelOpen(!mediaPanelOpen);
+            }}
+            title={mediaPanelOpen ? "Collapse media panel" : "Expand media panel"}
+            className="grid h-8 w-8 place-items-center rounded-lg text-[#A1A1AA] transition hover:bg-[#292929] hover:text-white"
+          >
+            {mediaPanelOpen ? <Film size={15} /> : <Plus size={15} />}
+          </button>
         </div>
       </header>
 
@@ -673,11 +934,13 @@ export default function VideoEditor({
       ) : (
         <>
           {/* PROFESSIONAL WORKSPACE */}
-          <div className="flex min-h-0 flex-col lg:h-[min(62vh,680px)] lg:min-h-[500px] lg:flex-row">
+          <div
+            className="flex flex-1 min-h-0 flex-col overflow-hidden transition-all duration-200 lg:flex-row"
+          >
             {/* VERTICAL EDITING TOOLBAR */}
             <aside
               aria-label="Editing tools"
-              className="flex shrink-0 flex-row gap-1 overflow-x-auto border-b border-[#343434] bg-[#171717] p-1.5 lg:w-[74px] lg:flex-col lg:overflow-y-auto lg:border-b-0 lg:border-r"
+              className="flex shrink-0 flex-row gap-1 overflow-x-auto border-b border-[#343434] bg-[#171717] p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:w-[74px] lg:flex-col lg:overflow-y-auto lg:border-b-0 lg:border-r"
             >
               {[
                 ...SIDEBAR_TOOLS,
@@ -691,17 +954,24 @@ export default function VideoEditor({
                   <button
                     key={tool.id}
                     type="button"
-                    onClick={() => setActiveTool(tool.id)}
+                    onClick={() => {
+                      setActiveTool(tool.id);
+                      if (tool.id === "media") {
+                        setMediaPanelOpen(true);
+                      } else {
+                        setInspectorOpen(true);
+                      }
+                    }}
                     title={tool.label}
                     aria-pressed={active}
-                    className={`relative flex h-[58px] w-[62px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg text-[10px] font-semibold transition lg:w-full ${
+                    className={`relative flex h-[46px] w-[58px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-semibold transition lg:w-full ${
                       active
-                        ? "bg-[#F5D66E]/12 text-[#F5D66E]"
+                        ? "bg-[#F5D66E]/15 text-[#F5D66E]"
                         : "text-[#888] hover:bg-[#292929] hover:text-[#F5F5F5]"
                     }`}
                   >
-                    {active && <span className="absolute left-0 top-2 h-[calc(100%-16px)] w-0.5 rounded-full bg-[#F5D66E] lg:left-[-6px]" />}
-                    <Icon size={18} />
+                    {active && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-[#F5D66E] lg:left-[-6px]" />}
+                    <Icon size={16} />
                     <span>{tool.label}</span>
                   </button>
                 );
@@ -709,22 +979,26 @@ export default function VideoEditor({
             </aside>
 
             {activeTool === "media" && (
-              <MediaLibraryPanel currentRecordingId={recording?.id} onOpenRecording={onOpenRecording ? handleMediaOpen : null} />
+              <div
+                className={`flex shrink-0 flex-col border-b border-[#343434] bg-[#171717] transition-all duration-200 ${mediaPanelOpen ? "w-full lg:w-[290px] xl:w-[320px] max-h-[40vh] lg:max-h-none overflow-hidden lg:border-b-0 lg:border-r" : "w-0 min-w-0 overflow-hidden opacity-0 pointer-events-none"}`}
+              >
+                <MediaLibraryPanel currentRecordingId={recording?.id} onOpenRecording={onOpenRecording ? handleMediaOpen : null} />
+              </div>
             )}
 
             {/* CENTRAL VIDEO PREVIEW */}
-            <div className="flex min-w-0 flex-1 flex-col bg-[#101010] p-3 sm:p-4">
+            <div className={`flex min-w-0 min-h-0 flex-1 flex-col bg-[#101010] p-1.5 sm:p-2 ${immersive ? "p-1" : ""}`}>
               <div
                 ref={previewStageRef}
-                className="relative flex min-h-[280px] flex-1 items-center justify-center overflow-hidden rounded-xl border border-[#292929] bg-black shadow-inner sm:min-h-[340px]"
+                className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-[#292929] bg-black shadow-inner transition-all duration-200 ${immersive ? "rounded-none border-0 shadow-none" : ""}`}
               >
-                <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
+                <div style={canvasBoxStyle} className="relative shrink-0">
                   <canvas
                     ref={canvasRef}
                     width={previewDims.width}
                     height={previewDims.height}
                     onClick={togglePlay}
-                    className="block max-h-[46vh] max-w-full cursor-pointer object-contain lg:max-h-[calc(62vh-130px)]"
+                    className="block h-full w-full cursor-pointer"
                   />
                   <PreviewOverlays
                     activeTool={activeTool}
@@ -782,8 +1056,28 @@ export default function VideoEditor({
                 </div>
               </div>
 
-              {/* TRANSPORT CONTROLS */}
-              <div className="mt-3 space-y-2 rounded-xl border border-[#343434] bg-[#171717] px-3 py-2.5">
+              {/* COMPACT TRANSPORT CONTROLS */}
+              <div className="mt-1.5 flex h-[38px] shrink-0 items-center gap-2 rounded-lg border border-[#343434] bg-[#171717] px-2.5 py-1">
+                <div className="flex items-center gap-1 shrink-0">
+                  <button type="button" onClick={() => stepFrame(-1)} aria-label="Previous frame" title="Previous frame"
+                    className="grid h-7 w-7 place-items-center rounded-md text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
+                    <SkipBack size={14} />
+                  </button>
+                  <button type="button" onClick={togglePlay} aria-label={isPlaying ? "Pause" : "Play"}
+                    className="grid h-7 w-7 place-items-center rounded-md bg-[#F5D66E] text-[#080808] shadow-sm shadow-[#F5D66E]/15 transition hover:bg-[#e8c658]">
+                    {isPlaying ? <Pause size={14} /> : <Play size={14} className="translate-x-0.5" />}
+                  </button>
+                  <button type="button" onClick={() => stepFrame(1)} aria-label="Next frame" title="Next frame"
+                    className="grid h-7 w-7 place-items-center rounded-md text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
+                    <SkipForward size={14} />
+                  </button>
+                  <div className="ml-1.5 font-mono text-[11px] tabular-nums">
+                    <span className="font-bold text-[#F5F5F5]">{formatTimestamp(editedTime)}</span>
+                    <span className="mx-1 text-[#555]">/</span>
+                    <span className="text-[#888]">{formatTimestamp(editedDuration)}</span>
+                  </div>
+                </div>
+
                 <input
                   type="range"
                   min="0"
@@ -792,48 +1086,62 @@ export default function VideoEditor({
                   value={Math.min(editedTime, editedDuration)}
                   aria-label="Playback progress"
                   onChange={(e) => { stopPlayback(); seekToEditedTime(Number(e.target.value)); }}
-                  className="h-1 w-full cursor-pointer accent-[#F5D66E]"
+                  className="h-1 min-w-[60px] flex-1 cursor-pointer accent-[#F5D66E]"
                 />
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => stepFrame(-1)} aria-label="Previous frame" title="Previous frame"
-                      className="grid h-8 w-8 place-items-center rounded-lg text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
-                      <SkipBack size={15} />
-                    </button>
-                    <button type="button" onClick={togglePlay} aria-label={isPlaying ? "Pause" : "Play"}
-                      className="grid h-9 w-9 place-items-center rounded-lg bg-[#F5D66E] text-[#080808] shadow-lg shadow-[#F5D66E]/15 transition hover:bg-[#e8c658]">
-                      {isPlaying ? <Pause size={16} /> : <Play size={16} className="translate-x-0.5" />}
-                    </button>
-                    <button type="button" onClick={() => stepFrame(1)} aria-label="Next frame" title="Next frame"
-                      className="grid h-8 w-8 place-items-center rounded-lg text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
-                      <SkipForward size={15} />
-                    </button>
-                    <div className="ml-2 font-mono text-[11px] tabular-nums">
-                      <span className="font-bold text-[#F5F5F5]">{formatTimestamp(editedTime)}</span>
-                      <span className="mx-1 text-[#555]">/</span>
-                      <span className="text-[#888]">{formatTimestamp(editedDuration)}</span>
-                    </div>
-                  </div>
 
-                  <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => setPreviewMuted((m) => !m)} aria-label={previewMuted ? "Unmute preview" : "Mute preview"}
-                      className="rounded-lg p-1.5 text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
-                      {previewMuted || previewVolume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
-                    </button>
-                    <input type="range" min="0" max="1" step="0.05" value={previewMuted ? 0 : previewVolume} aria-label="Preview volume"
-                      onChange={(e) => { setPreviewMuted(false); setPreviewVolume(Number(e.target.value)); }}
-                      className="h-1 w-16 accent-[#F5D66E] sm:w-20" />
-                    <button type="button" onClick={toggleFullscreen} aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen preview"}
-                      className="rounded-lg p-1.5 text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
-                      {isFullscreen ? <Minimize size={15} /> : <Maximize size={15} />}
-                    </button>
-                  </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {(() => {
+                    const activeSegIdx = Math.max(0, activeSegments.findIndex((s) => s.id === selectedSegmentId));
+                    const activeSeg = activeSegments[activeSegIdx] || activeSegments[0];
+                    const currentSpeed = normalizeSegmentSpeed(activeSeg?.speed);
+                    return (
+                      <div
+                        className="hidden items-center rounded-md border border-[#343434] bg-[#202020] p-0.5 sm:flex"
+                        role="group"
+                        aria-label={activeSegments.length > 1 ? `Speed for Clip ${activeSegIdx + 1}` : "Video speed"}
+                        title={activeSegments.length > 1 ? `Speed for Clip ${activeSegIdx + 1}` : "Video playback & export speed"}
+                      >
+                        {SPEED_PRESETS.map((spd) => {
+                          const active = Math.abs(currentSpeed - spd) < 0.01;
+                          return (
+                            <button
+                              key={spd}
+                              type="button"
+                              onClick={() => handleChangeSegmentSpeed(activeSeg?.id, spd)}
+                              aria-pressed={active}
+                              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold transition ${
+                                active
+                                  ? "bg-[#F5D66E] text-[#080808]"
+                                  : "text-[#A1A1AA] hover:text-white"
+                              }`}
+                            >
+                              {spd}x
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                  <button type="button" onClick={() => setPreviewMuted((m) => !m)} aria-label={previewMuted ? "Unmute preview" : "Mute preview"}
+                    className="rounded-md p-1 text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
+                    {previewMuted || previewVolume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                  </button>
+                  <input type="range" min="0" max="1" step="0.05" value={previewMuted ? 0 : previewVolume} aria-label="Preview volume"
+                    onChange={(e) => { setPreviewMuted(false); setPreviewVolume(Number(e.target.value)); }}
+                    className="h-1 w-14 accent-[#F5D66E] sm:w-16" />
+                  <button type="button" onClick={toggleFullscreen} aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen preview"}
+                    className="rounded-md p-1 text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
+                    {isFullscreen ? <Minimize size={14} /> : <Maximize size={14} />}
+                  </button>
                 </div>
               </div>
             </div>
 
-            {/* CONTEXT-SENSITIVE PROPERTIES INSPECTOR */}
-            <aside className="w-full shrink-0 overflow-y-auto border-t border-[#343434] bg-[#171717] p-4 lg:w-[290px] lg:border-l lg:border-t-0 xl:w-[310px]">
+            {/* CONTEXT-SENSITIVE PROPERTIES INSPECTOR (hidden in Media view) */}
+            {activeTool !== "media" && (
+            <aside
+              className={`w-full shrink-0 overflow-y-auto border-t border-[#343434] bg-[#171717] [scrollbar-width:thin] [scrollbar-color:#343434_transparent] transition-all duration-200 ${inspectorOpen ? "max-h-[42vh] p-4 lg:max-h-full lg:min-h-0 lg:w-[290px] lg:border-l lg:border-t-0 xl:w-[310px] opacity-100 pointer-events-auto" : "h-0 w-0 min-h-0 p-0 lg:w-0 xl:w-0 border-0 opacity-0 pointer-events-none"}`}
+            >
               <div className="mb-4 flex items-center justify-between border-b border-[#343434] pb-3">
                 <h2 className="text-xs font-bold uppercase tracking-[0.14em] text-[#F5F5F5]">Properties</h2>
                 <span className="rounded-md bg-[#292929] px-2 py-0.5 text-[10px] capitalize text-[#A1A1AA]">{activeTool}</span>
@@ -848,6 +1156,11 @@ export default function VideoEditor({
               )}
               <ToolPanels
                 activeTool={activeTool}
+                onSwitchTool={(nextTool) => {
+                  setActiveTool(nextTool);
+                  if (nextTool === "media") setMediaPanelOpen(true);
+                  else setInspectorOpen(true);
+                }}
                 mediaInfo={mediaInfo}
                 edl={activeEdl}
                 selectedSegmentId={selectedSegmentId}
@@ -862,14 +1175,16 @@ export default function VideoEditor({
                   const seg = layouts.find((s) => s.id === selectedSegmentId) || layouts[0];
                   startPlayback(seg ? seg.editedStart : 0);
                 }}
-                onApplySegments={(segs) => {
+                onApplySegments={(segs, nextSelectedId) => {
                   stopPlayback();
                   setDraftSegments(null);
                   commitEdl((prev) => ({ ...prev, segments: segs }));
+                  if (nextSelectedId) setSelectedSegmentId(nextSelectedId);
                 }}
                 onSplitAtPlayhead={handleSplitAtPlayhead}
                 onDeleteSelected={handleDeleteSelected}
                 onResetTrim={handleResetTrim}
+                onChangeSegmentSpeed={handleChangeSegmentSpeed}
                 silenceHint={silenceHint}
                 onAnalyzeSilence={handleAnalyzeSilence}
                 analyzingSilence={analyzingSilence}
@@ -914,64 +1229,59 @@ export default function VideoEditor({
                 }
               />
             </aside>
+            )}
           </div>
 
-          {/* BOTTOM EDITING ACTION BAR — only actions connected to the EDL engine */}
-          <div className="flex flex-wrap items-center gap-1 border-y border-[#343434] bg-[#171717] px-3 py-2">
-            <button type="button" onClick={handleSplitAtPlayhead} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#A1A1AA] transition hover:bg-[#292929] hover:text-white" title="Split at playhead (S)">
-              <Scissors size={14} /> Split
-            </button>
-            <button type="button" onClick={handleDeleteSelected} disabled={activeSegments.length <= 1} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#A1A1AA] transition hover:bg-red-500/10 hover:text-red-300 disabled:opacity-30" title="Delete selected clip">
-              <Trash2 size={14} /> Delete
-            </button>
-            <span className="mx-1 h-5 w-px bg-[#343434]" />
-            {[
-              { id: "trim", label: "Trim", icon: SlidersHorizontal },
-              { id: "crop", label: "Crop", icon: Crop },
-              { id: "audio", label: "Audio", icon: Volume2 },
-              { id: "text", label: "Text", icon: Type },
-              { id: "blur", label: "Blur", icon: Droplets },
-            ].map(({ id, label, icon: Icon }) => (
-              <button key={id} type="button" onClick={() => setActiveTool(id)} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${activeTool === id ? "bg-[#F5D66E]/12 text-[#F5D66E]" : "text-[#A1A1AA] hover:bg-[#292929] hover:text-white"}`}>
-                <Icon size={14} /> {label}
-              </button>
-            ))}
-            <button type="button" onClick={handleResetAll} disabled={!history.past.length} className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#777] transition hover:bg-[#292929] hover:text-white disabled:opacity-30">
-              <RotateCcw size={13} /> Reset
-            </button>
-          </div>
-
-          {/* COMPATIBLE MULTI-LANE TIMELINE */}
-          <Timeline
-            originalDuration={mediaInfo.duration}
-            segments={activeSegments}
-            selectedSegmentId={selectedSegmentId}
-            onSelectSegment={setSelectedSegmentId}
-            editedTime={editedTime}
-            onSeekEditedTime={(t) => {
-              if (isPlayingRef.current) stopPlayback();
-              seekToEditedTime(t);
-            }}
-            onChangeSegments={(nextSegs) => {
-              if (isPlayingRef.current) stopPlayback();
-              setDraftSegments(nextSegs);
-            }}
-            onCommitSegments={() => {
-              if (!draftSegments) return;
-              const segs = draftSegments;
-              setDraftSegments(null);
-              commitEdl((prev) => ({ ...prev, segments: segs }));
-            }}
-            onSplitAtPlayhead={handleSplitAtPlayhead}
-            onDeleteSelected={handleDeleteSelected}
-            thumbnails={thumbnails}
-            audio={activeEdl.audio}
-            textOverlays={activeEdl.textOverlays}
-            blurRegions={activeEdl.blurRegions}
-            hasAudio={mediaInfo.hasAudio}
-            zoom={zoom}
-            onZoomChange={setZoom}
+          <div
+            className="w-full shrink-0 cursor-row-resize select-none py-0.5 hover:bg-[#F5D66E]/30"
+            onPointerDown={startTimelineResize}
+            title="Resize timeline"
+            aria-label="Resize timeline"
           />
+          <div
+            ref={timelineWrapperRef}
+            className={`shrink-0 overflow-hidden transition-height duration-200 ${timelineOpen ? "" : "h-0 opacity-0 pointer-events-none"}`}
+            style={{ height: timelineOpen && timelineHeight ? `${Math.max(202, timelineHeight)}px` : undefined }}
+          >
+            {/* COMPATIBLE MULTI-LANE TIMELINE */}
+            <Timeline
+              originalDuration={mediaInfo.duration}
+              segments={activeSegments}
+              selectedSegmentId={selectedSegmentId}
+              onSelectSegment={setSelectedSegmentId}
+              editedTime={editedTime}
+              onSeekEditedTime={(t) => {
+                if (isPlayingRef.current) stopPlayback();
+                seekToEditedTime(t);
+              }}
+              onChangeSegments={(nextSegs) => {
+                if (isPlayingRef.current) stopPlayback();
+                setDraftSegments(nextSegs);
+              }}
+              onCommitSegments={() => {
+                if (!draftSegments) return;
+                const segs = draftSegments;
+                setDraftSegments(null);
+                commitEdl((prev) => ({ ...prev, segments: segs }));
+              }}
+              onSplitAtPlayhead={handleSplitAtPlayhead}
+              onDeleteSelected={handleDeleteSelected}
+              onResetAll={handleResetAll}
+              canReset={history.past.length > 0}
+              thumbnails={thumbnails}
+              audio={activeEdl.audio}
+              textOverlays={activeEdl.textOverlays}
+              blurRegions={activeEdl.blurRegions}
+              hasAudio={mediaInfo.hasAudio}
+              audioPeaks={mediaInfo.audioPeaks}
+              onSelectAudioTool={() => {
+                setActiveTool("audio");
+                setInspectorOpen(true);
+              }}
+              zoom={zoom}
+              onZoomChange={setZoom}
+            />
+          </div>
         </>
       )}
 

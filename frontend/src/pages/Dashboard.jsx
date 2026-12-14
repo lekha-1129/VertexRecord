@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useOutletContext } from "react-router-dom";
+import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import {
   Search as SearchIcon,
   Bell,
@@ -18,8 +18,15 @@ import {
   Scissors,
 } from "lucide-react";
 import { useAuth } from "../AuthContext";
+import { supabase } from "../supabase";
 import { fmtBytes, fmtDuration } from "../constants";
 import Recorder from "../components/Recorder";
+import {
+  STATS_UPDATED_EVENT,
+  getRecordingStats,
+  recordDownload,
+  recordView,
+} from "../utils/recordingStats";
 import {
   deleteRecording,
   fetchRecordingBlob,
@@ -51,12 +58,24 @@ function Modal({ children, onClose }) {
 }
 
 export default function Dashboard() {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    if (location.state?.scrollTo === "recorder-section" || location.hash === "#recorder-section") {
+      setTimeout(() => {
+        document.getElementById("recorder-section")?.scrollIntoView({ behavior: "smooth" });
+      }, 120);
+    }
+  }, [location.state, location.hash]);
   const { user } = useAuth();
   const outlet = useOutletContext();
+  const refreshKey = outlet?.refreshKey ?? 0;
   const [items, setItems] = useState(null);
   const [thumbUrls, setThumbUrls] = useState({});
   const [loadError, setLoadError] = useState(null);
   const [favoriteIds, setFavoriteIds] = useState(new Set());
+  const [statsVersion, setStatsVersion] = useState(0);
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState("newest");
   const [busy, setBusy] = useState(null);
@@ -84,7 +103,40 @@ export default function Dashboard() {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, refreshKey]);
+
+  useEffect(() => {
+    const bumpStats = () => setStatsVersion((v) => v + 1);
+    window.addEventListener(STATS_UPDATED_EVENT, bumpStats);
+    window.addEventListener("storage", bumpStats);
+    return () => {
+      window.removeEventListener(STATS_UPDATED_EVENT, bumpStats);
+      window.removeEventListener("storage", bumpStats);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!supabase || !user?.id) return;
+    const channel = supabase
+      .channel(`dashboard-recordings-${user.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "recordings",
+          filter: `user_id=eq.${user.id}`,
+        },
+        () => {
+          load();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id, load]);
 
   useEffect(() => () => player && URL.revokeObjectURL(player.url), [player]);
 
@@ -92,6 +144,11 @@ export default function Dashboard() {
     if (!items) return 0;
     return items.reduce((sum, r) => sum + (r.duration_seconds || 0), 0);
   }, [items]);
+
+  const liveStats = useMemo(
+    () => getRecordingStats(user?.id, items || []),
+    [user?.id, items, statsVersion]
+  );
 
   const filteredItems = useMemo(() => {
     if (!items) return null;
@@ -130,6 +187,7 @@ export default function Dashboard() {
     try {
       const blob = await fetchRecordingBlob(rec);
       setPlayer({ rec, url: URL.createObjectURL(blob) });
+      recordView(user?.id, rec.id);
     } catch (e) {
       toast.error(e?.message || "Failed to load recording");
     } finally {
@@ -160,6 +218,7 @@ export default function Dashboard() {
       a.download = `${rec.title.replace(/[^\w\- ]+/g, "") || "recording"}.webm`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
+      recordDownload(user?.id, rec.id);
       toast.success("Download started");
     } catch (e) {
       toast.error(e?.message || "Download failed");
@@ -250,12 +309,12 @@ export default function Dashboard() {
         <div className="rounded-[12px] border border-[#303030] bg-[#202020] p-5 hover:border-[#F5D66E]/40 transition-colors">
           <div className="flex items-center justify-between mb-2"><div className="rounded-[8px] p-2 bg-[#A3A3A3]/10 text-[#A3A3A3]"><Eye size={16} /></div></div>
           <p className="text-xs font-semibold text-[#737373] uppercase tracking-wider">Total Views</p>
-          <p className="mt-1 text-2xl font-extrabold text-white tabular-nums">0</p>
+          <p className="mt-1 text-2xl font-extrabold text-white tabular-nums">{liveStats.totalViews}</p>
         </div>
         <div className="rounded-[12px] border border-[#303030] bg-[#202020] p-5 hover:border-[#F5D66E]/40 transition-colors">
           <div className="flex items-center justify-between mb-2"><div className="rounded-[8px] p-2 bg-[#A3A3A3]/10 text-[#A3A3A3]"><Download size={16} /></div></div>
           <p className="text-xs font-semibold text-[#737373] uppercase tracking-wider">Total Downloads</p>
-          <p className="mt-1 text-2xl font-extrabold text-white tabular-nums">0</p>
+          <p className="mt-1 text-2xl font-extrabold text-white tabular-nums">{liveStats.totalDownloads}</p>
         </div>
       </div>
 
@@ -270,22 +329,41 @@ export default function Dashboard() {
           </Button>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <button type="button" className="rounded-[12px] border border-[#303030] bg-[#292929] p-4 text-left hover:border-[#F5D66E]/40 hover:bg-[#F5D66E]/10 transition-colors">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("vertex-start-recording"))}
+            className="rounded-[12px] border border-[#303030] bg-[#292929] p-4 text-left hover:border-[#F5D66E]/40 hover:bg-[#F5D66E]/10 transition-colors"
+          >
             <div className="inline-flex rounded-full bg-[#F5D66E]/10 p-2.5 text-[#F5D66E] mb-3"><Monitor size={20} /></div>
             <h3 className="text-sm font-semibold text-white">Screen Recording</h3>
             <p className="mt-1 text-xs text-[#737373]">Capture your screen with audio</p>
           </button>
-          <button type="button" className="rounded-[12px] border border-[#303030] bg-[#292929] p-4 text-left hover:border-[#F5D66E]/40 hover:bg-[#F5D66E]/10 transition-colors">
+          <button
+            type="button"
+            onClick={() => {
+              document.getElementById("recorder-section")?.scrollIntoView({ behavior: "smooth" });
+              toast("Enable Webcam Overlay below to record from your camera.");
+            }}
+            className="rounded-[12px] border border-[#303030] bg-[#292929] p-4 text-left hover:border-[#F5D66E]/40 hover:bg-[#F5D66E]/10 transition-colors"
+          >
             <div className="inline-flex rounded-full bg-[#A3A3A3]/10 p-2.5 text-[#A3A3A3] mb-3"><Video size={20} /></div>
             <h3 className="text-sm font-semibold text-white">Camera Recording</h3>
             <p className="mt-1 text-xs text-[#737373]">Record from your webcam</p>
           </button>
-          <button type="button" className="rounded-[12px] border border-[#303030] bg-[#292929] p-4 text-left hover:border-[#F5D66E]/40 hover:bg-[#F5D66E]/10 transition-colors">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("vertex-start-recording"))}
+            className="rounded-[12px] border border-[#303030] bg-[#292929] p-4 text-left hover:border-[#F5D66E]/40 hover:bg-[#F5D66E]/10 transition-colors"
+          >
             <div className="inline-flex rounded-full bg-[#A3A3A3]/10 p-2.5 text-[#A3A3A3] mb-3"><Film size={20} /></div>
             <h3 className="text-sm font-semibold text-white">Screen + Camera</h3>
             <p className="mt-1 text-xs text-[#737373]">Record both simultaneously</p>
           </button>
-          <button type="button" className="rounded-[12px] border border-[#303030] bg-[#292929] p-4 text-left hover:border-[#F5D66E]/40 hover:bg-[#F5D66E]/10 transition-colors">
+          <button
+            type="button"
+            onClick={() => navigate("/favorites")}
+            className="rounded-[12px] border border-[#303030] bg-[#292929] p-4 text-left hover:border-[#F5D66E]/40 hover:bg-[#F5D66E]/10 transition-colors"
+          >
             <div className="inline-flex rounded-full bg-[#A3A3A3]/10 p-2.5 text-[#A3A3A3] mb-3"><Heart size={20} /></div>
             <h3 className="text-sm font-semibold text-white">Favorites</h3>
             <p className="mt-1 text-xs text-[#737373]">View your favorited recordings</p>

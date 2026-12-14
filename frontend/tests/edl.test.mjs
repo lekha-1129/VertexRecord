@@ -4,9 +4,11 @@ import {
   createHistory,
   createInitialEdl,
   deleteSegmentById,
+  duplicateSegmentById,
   editedTimeToSource,
   formatTimestamp,
   getEditedDuration,
+  moveSegmentById,
   parseTimestamp,
   pushHistory,
   redoHistory,
@@ -14,6 +16,7 @@ import {
   splitSegmentAt,
   trimSegment,
   undoHistory,
+  updateSegmentAudio,
 } from "../src/editor/edl.js";
 
 test("initial EDL covers full duration", () => {
@@ -108,4 +111,53 @@ test("undo and redo history stack", () => {
 
   h = redoHistory(h);
   assert.equal(getEditedDuration(h.present.segments), 8);
+});
+
+test("split clips can be trimmed, reordered, duplicated, and audio-adjusted independently", () => {
+  const edl = createInitialEdl({ duration: 20 });
+  const split = splitSegmentAt(edl.segments, 8);
+  assert.equal(split.error, null);
+  assert.equal(split.segments.length, 2);
+
+  const [clip1, clip2] = split.segments;
+
+  // Trim Clip 1 independently (0..8 -> 1.5..6.5) without changing Clip 2 (8..20)
+  const trimmed1 = trimSegment(split.segments, clip1.id, 1.5, 6.5, 20);
+  assert.equal(trimmed1.error, null);
+  assert.deepEqual(
+    trimmed1.segments.map((s) => [s.sourceStart, s.sourceEnd]),
+    [[1.5, 6.5], [8, 20]]
+  );
+
+  // Trim Clip 2 independently (8..20 -> 10..16) without changing Clip 1 (1.5..6.5)
+  const trimmed2 = trimSegment(trimmed1.segments, clip2.id, 10, 16, 20);
+  assert.equal(trimmed2.error, null);
+  assert.deepEqual(
+    trimmed2.segments.map((s) => [s.sourceStart, s.sourceEnd]),
+    [[1.5, 6.5], [10, 16]]
+  );
+  assert.equal(getEditedDuration(trimmed2.segments), 11);
+
+  // Mute & adjust volume on Clip 2 only; then split preserves audio metadata
+  const audioUpdated = updateSegmentAudio(trimmed2.segments, clip2.id, { muted: true, volume: 0.4 });
+  assert.equal(Boolean(audioUpdated[0].muted), false);
+  assert.equal(audioUpdated[1].muted, true);
+  assert.equal(audioUpdated[1].volume, 0.4);
+
+  const splitClip2 = splitSegmentAt(audioUpdated, 8);
+  assert.equal(splitClip2.error, null);
+  assert.equal(splitClip2.segments[1].muted, true);
+  assert.equal(splitClip2.segments[2].muted, true);
+  assert.equal(splitClip2.segments[2].volume, 0.4);
+
+  // Move Clip 1 later
+  const moved = moveSegmentById(trimmed2.segments, clip1.id, 1);
+  assert.equal(moved.segments[0].id, clip2.id);
+  assert.equal(moved.segments[1].id, clip1.id);
+
+  // Duplicate Clip 1
+  const dup = duplicateSegmentById(moved.segments, clip1.id);
+  assert.equal(dup.error, null);
+  assert.equal(dup.segments.length, 3);
+  assert.notEqual(dup.createdId, clip1.id);
 });

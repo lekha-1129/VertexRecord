@@ -51,7 +51,7 @@ function createToolbarWindow() {
     y: initial.y,
     frame: false,
     transparent: false,
-    backgroundColor: "#0f172a",
+    backgroundColor: "#141414",
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,

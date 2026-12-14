@@ -188,86 +188,6 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {/* Recording preferences */}
-      <section className="rounded-[16px] border border-[#303030] bg-[#202020] p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="rounded-full bg-[#F5D66E]/10 p-2 text-[#F5D66E]">
-            <Monitor size={20} />
-          </div>
-          <h2 className="text-lg font-bold text-white">Recording preferences</h2>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <div>
-            <label className="mb-2 block text-xs font-semibold text-[#737373] uppercase tracking-wider">Default quality</label>
-            <div className="space-y-2">
-              {QUALITIES.map((q) => {
-                const on = q.id === qualityId;
-                return (
-                  <button
-                    type="button"
-                    key={q.id}
-                    onClick={() => setQualityId(q.id)}
-                    className={`w-full rounded-[10px] border px-3 py-2 text-left text-sm transition ${
-                      on
-                        ? "border-[#F5D66E] bg-[#F5D66E]/10 text-[#F5D66E] shadow-[0_0_12px_rgba(245,214,110,0.15)]"
-                        : "border-[#303030] bg-[#292929] text-[#A3A3A3] hover:border-[#F5D66E]/40 hover:text-white"
-                    }`}
-                  >
-                    <div className="flex flex-col gap-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold">{q.label}</span>
-                        <span className="text-xs text-[#737373] shrink-0">{q.tag}</span>
-                      </div>
-                      <span className="text-xs text-[#737373]">{q.w}×{q.h}</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div>
-            <label className="mb-2 block text-xs font-semibold text-[#737373] uppercase tracking-wider">Frame rate</label>
-            <div className="space-y-2">
-              {FPS_OPTIONS.map((f) => {
-                const on = fpsId === f.id;
-                return (
-                  <button
-                    type="button"
-                    key={f.id}
-                    onClick={() => setFpsId(f.id)}
-                    className={`w-full rounded-[10px] border px-3 py-2 text-left text-sm transition ${
-                      on
-                        ? "border-[#F5D66E] bg-[#F5D66E]/10 text-[#F5D66E]"
-                        : "border-[#303030] bg-[#292929] text-[#A3A3A3] hover:border-[#F5D66E]/40 hover:text-white"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="font-semibold">{f.label} fps</span>
-                      {f.experimental && <span className="rounded-full border border-[#303030] bg-[#202020] px-2 py-0.5 text-[11px] text-[#737373] shrink-0">experimental</span>}
-                    </div>
-                    <span className="text-xs text-[#737373]">{f.tag}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div className="flex flex-col justify-end gap-4">
-            <ToggleSwitch
-              id="toggle-system-audio"
-              checked={audioEnabled}
-              onChange={setAudioEnabled}
-              label="Capture system audio"
-            />
-            <ToggleSwitch
-              id="toggle-webcam-overlay"
-              checked={cameraEnabled}
-              onChange={setCameraEnabled}
-              label="Enable webcam overlay by default"
-            />
-          </div>
-        </div>
-      </section>
-
       {/* Camera preferences */}
       <section className="rounded-[16px] border border-[#303030] bg-[#202020] p-6">
         <div className="flex items-center gap-3 mb-6">
@@ -277,7 +197,7 @@ export default function SettingsPage() {
           <h2 className="text-lg font-bold text-white">Camera preferences</h2>
         </div>
         <p className="text-sm text-[#737373] mb-4">Configure the webcam overlay position, shape, size, and border used during recordings.</p>
-        <Link to="/" className="inline-flex items-center gap-2 text-sm font-semibold text-[#F5D66E] hover:text-[#d9b54a]">
+        <Link to="/#recorder-section" state={{ scrollTo: "recorder-section" }} className="inline-flex items-center gap-2 text-sm font-semibold text-[#F5D66E] hover:text-[#d9b54a]">
           <ChevronRight size={14} /> Open recorder settings
         </Link>
       </section>

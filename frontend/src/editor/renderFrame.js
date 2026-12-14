@@ -37,10 +37,14 @@ export function getCroppedSourceRect(srcWidth, srcHeight, crop) {
 }
 
 function drawBlurRegion(ctx, outWidth, outHeight, region) {
-  const rx = Math.round(Math.max(0, region.x) * outWidth);
-  const ry = Math.round(Math.max(0, region.y) * outHeight);
-  const rw = Math.max(4, Math.round(Math.min(1 - region.x, region.width) * outWidth));
-  const rh = Math.max(4, Math.round(Math.min(1 - region.y, region.height) * outHeight));
+  const xNorm = Math.max(0, Math.min(1, Number(region.x) || 0));
+  const yNorm = Math.max(0, Math.min(1, Number(region.y) || 0));
+  const wNorm = Math.max(0, Math.min(1 - xNorm, Number(region.width) || 0));
+  const hNorm = Math.max(0, Math.min(1 - yNorm, Number(region.height) || 0));
+  const rx = Math.round(xNorm * outWidth);
+  const ry = Math.round(yNorm * outHeight);
+  const rw = Math.max(4, Math.min(outWidth - rx, Math.round(wNorm * outWidth)));
+  const rh = Math.max(4, Math.min(outHeight - ry, Math.round(hNorm * outHeight)));
   if (rw <= 0 || rh <= 0 || rx >= outWidth || ry >= outHeight) return;
 
   const intensity = Math.max(1, Math.min(40, Number(region.intensity) || 14));

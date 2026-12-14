@@ -15,6 +15,7 @@ import {
   toEditorRecording,
 } from "../utils/recordingsApi";
 import { fetchFavoritedRecordings, fetchUserFavoriteIds, toggleFavorite } from "../utils/favoritesApi";
+import { recordDownload, recordView } from "../utils/recordingStats";
 import { isMissingSchemaError } from "../utils/supabaseErrors";
 import { Button } from "../components/ui/Button";
 import { EmptyState, PageLoading } from "../components/ui/Common";
@@ -120,6 +121,7 @@ export default function FavoritesPage() {
     try {
       const blob = await fetchRecordingBlob(rec);
       setPlayer({ rec, url: URL.createObjectURL(blob) });
+      recordView(user?.id, rec.id);
     } catch (e) {
       toast.error(e?.message || errMsg(e));
     } finally {
@@ -149,6 +151,7 @@ export default function FavoritesPage() {
       a.download = `${rec.title.replace(/[^\w\- ]+/g, "") || "recording"}.webm`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
+      recordDownload(user?.id, rec.id);
       toast.success("Download started");
     } catch (e) {
       toast.error(e?.message || errMsg(e));
@@ -232,7 +235,7 @@ export default function FavoritesPage() {
   const visible = filteredItems || [];
 
   return (
-    <section className="space-y-6">
+    <section className="w-full space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-baseline gap-3">
           <h1 className="text-3xl font-extrabold tracking-tight text-white">Favorites</h1>

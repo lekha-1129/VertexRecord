@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Film,
   Maximize2,
+  RotateCcw,
   Scissors,
   Sparkles,
   Trash2,
@@ -11,9 +12,15 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { MIN_SEGMENT_DURATION, formatTimestamp, getEditedDuration, getSegmentLayouts } from "../../editor/edl";
+import {
+  MIN_SEGMENT_DURATION,
+  formatTimestamp,
+  getEditedDuration,
+  getSegmentLayouts,
+  normalizeSegmentSpeed,
+} from "../../editor/edl";
 
-const TRACK_ROW_CLASS = "relative h-10 overflow-hidden border-t border-[#292929] bg-[#111]";
+const TRACK_ROW_CLASS = "relative h-7 overflow-hidden border-t border-[#292929] bg-[#111]";
 
 export default function Timeline({
   originalDuration,
@@ -26,11 +33,15 @@ export default function Timeline({
   onCommitSegments,
   onSplitAtPlayhead,
   onDeleteSelected,
+  onResetAll,
+  canReset = false,
   thumbnails,
   audio = { muted: false },
   textOverlays = [],
   blurRegions = [],
   hasAudio = true,
+  audioPeaks = [],
+  onSelectAudioTool,
   zoom,
   onZoomChange,
 }) {
@@ -40,10 +51,11 @@ export default function Timeline({
 
   const isSingle = segments.length === 1;
   const singleSeg = isSingle ? segments[0] : null;
+  const singleSpeed = isSingle ? normalizeSegmentSpeed(singleSeg?.speed) : 1;
   const layouts = useMemo(() => getSegmentLayouts(segments), [segments]);
   const editedDuration = useMemo(() => getEditedDuration(segments), [segments]);
   const displayDuration = isSingle ? Math.max(0.2, originalDuration) : Math.max(0.2, editedDuration);
-  const playheadDisplayTime = isSingle ? (singleSeg?.sourceStart || 0) + editedTime : editedTime;
+  const playheadDisplayTime = isSingle ? (singleSeg?.sourceStart || 0) + editedTime * singleSpeed : editedTime;
 
   const ticks = useMemo(() => {
     const approxTickCount = Math.max(4, Math.min(40, Math.round(8 * zoom)));
@@ -75,12 +87,12 @@ export default function Timeline({
     (displayT) => {
       if (isSingle && singleSeg) {
         const clampedSource = Math.max(singleSeg.sourceStart, Math.min(singleSeg.sourceEnd, displayT));
-        onSeekEditedTime(clampedSource - singleSeg.sourceStart);
+        onSeekEditedTime((clampedSource - singleSeg.sourceStart) / singleSpeed);
       } else {
         onSeekEditedTime(Math.max(0, Math.min(editedDuration, displayT)));
       }
     },
-    [isSingle, singleSeg, editedDuration, onSeekEditedTime]
+    [isSingle, singleSeg, singleSpeed, editedDuration, onSeekEditedTime]
   );
 
   useEffect(() => {
@@ -96,10 +108,33 @@ export default function Timeline({
       } else if (dragState.type === "trim-end" && singleSeg) {
         const nextEnd = Number(Math.min(originalDuration, Math.max(singleSeg.sourceStart + MIN_SEGMENT_DURATION, t)).toFixed(3));
         onChangeSegments([{ ...singleSeg, sourceEnd: nextEnd }]);
+      } else if (dragState.type === "trim-clip-start") {
+        const delta = (e.clientX - dragState.initialClientX) / dragState.pxPerSec;
+        const nextStart = Number(
+          Math.max(0, Math.min(dragState.initialSourceEnd - MIN_SEGMENT_DURATION, dragState.initialSourceStart + delta)).toFixed(3)
+        );
+        onChangeSegments(segments.map((s) => (s.id === dragState.segmentId ? { ...s, sourceStart: nextStart } : s)));
+        onSeekEditedTime(dragState.initialEditedStart);
+      } else if (dragState.type === "trim-clip-end") {
+        const delta = (e.clientX - dragState.initialClientX) / dragState.pxPerSec;
+        const nextEnd = Number(
+          Math.min(originalDuration, Math.max(dragState.initialSourceStart + MIN_SEGMENT_DURATION, dragState.initialSourceEnd + delta)).toFixed(3)
+        );
+        const nextSegs = segments.map((s) => (s.id === dragState.segmentId ? { ...s, sourceEnd: nextEnd } : s));
+        onChangeSegments(nextSegs);
+        const nextLayout = getSegmentLayouts(nextSegs).find((s) => s.id === dragState.segmentId);
+        if (nextLayout) onSeekEditedTime(Math.max(nextLayout.editedStart, nextLayout.editedEnd - 0.05));
       }
     };
     const onUp = () => {
-      if (dragState.type === "trim-start" || dragState.type === "trim-end") onCommitSegments?.();
+      if (
+        dragState.type === "trim-start" ||
+        dragState.type === "trim-end" ||
+        dragState.type === "trim-clip-start" ||
+        dragState.type === "trim-clip-end"
+      ) {
+        onCommitSegments?.();
+      }
       setDragState(null);
     };
     window.addEventListener("pointermove", onMove);
@@ -110,31 +145,46 @@ export default function Timeline({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
     };
-  }, [dragState, clientXToDisplayTime, handleDisplaySeek, singleSeg, originalDuration, onChangeSegments, onCommitSegments, onSeekEditedTime]);
+  }, [dragState, clientXToDisplayTime, handleDisplaySeek, segments, singleSeg, originalDuration, onChangeSegments, onCommitSegments, onSeekEditedTime]);
 
   const startPct = isSingle && singleSeg ? timeToPct(singleSeg.sourceStart) : 0;
   const endPct = isSingle && singleSeg ? timeToPct(singleSeg.sourceEnd) : 100;
   const playheadPct = timeToPct(playheadDisplayTime);
-  const overlayDisplayTime = (time) => (isSingle ? (singleSeg?.sourceStart || 0) + time : time);
+  const overlayDisplayTime = (time) => (isSingle ? (singleSeg?.sourceStart || 0) + time * singleSpeed : time);
   const startLaneDrag = (event) => {
     if (event.target.dataset.handle) return;
     handleDisplaySeek(clientXToDisplayTime(event.clientX));
     setDragState({ type: "playhead" });
   };
+  const startClipTrim = (event, seg, edge) => {
+    event.stopPropagation();
+    onSelectSegment(seg.id);
+    const rect = trackRef.current?.getBoundingClientRect();
+    const pxPerSec = Math.max(1, (rect?.width || 1) / displayDuration);
+    setDragState({
+      type: edge === "start" ? "trim-clip-start" : "trim-clip-end",
+      segmentId: seg.id,
+      initialClientX: event.clientX,
+      pxPerSec,
+      initialSourceStart: seg.sourceStart,
+      initialSourceEnd: seg.sourceEnd,
+      initialEditedStart: seg.editedStart,
+    });
+  };
 
   return (
-    <div className="flex flex-col gap-2 bg-[#151515] px-3 py-3 select-none">
+    <div className="flex flex-col gap-1.5 border-t border-[#343434] bg-[#151515] px-3 py-1.5 select-none">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button type="button" onClick={onSplitAtPlayhead}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#343434] bg-[#202020] px-2.5 py-1.5 font-semibold text-[#A1A1AA] transition hover:border-[#F5D66E]/50 hover:text-[#F5D66E]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#343434] bg-[#202020] px-2.5 py-1 font-semibold text-[#A1A1AA] transition hover:border-[#F5D66E]/50 hover:text-[#F5D66E]"
             title="Split at playhead (S)">
-            <Scissors size={13} /> Split
+            <Scissors size={12} /> Split
           </button>
           <button type="button" onClick={onDeleteSelected} disabled={segments.length <= 1 || !selectedSegmentId}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#343434] bg-[#202020] px-2.5 py-1.5 font-semibold text-[#A1A1AA] transition hover:border-red-400/40 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-30"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#343434] bg-[#202020] px-2.5 py-1 font-semibold text-[#A1A1AA] transition hover:border-red-400/40 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-30"
             title={segments.length <= 1 ? "Split into 2+ segments before deleting" : "Delete selected segment"}>
-            <Trash2 size={13} /> Delete
+            <Trash2 size={12} /> Delete
           </button>
           <span className="hidden text-[11px] text-[#777] md:inline">
             {isSingle
@@ -144,54 +194,65 @@ export default function Timeline({
         </div>
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={() => onZoomChange(Math.max(1, Number((zoom - 0.5).toFixed(1))))} aria-label="Zoom out timeline"
-            className="rounded-lg border border-[#343434] bg-[#202020] p-1.5 text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
-            <ZoomOut size={13} />
+            className="rounded-lg border border-[#343434] bg-[#202020] p-1 text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
+            <ZoomOut size={12} />
           </button>
           <input type="range" min="1" max="5" step="0.25" value={zoom} aria-label="Timeline zoom"
             onChange={(e) => onZoomChange(Number(e.target.value))} className="h-1 w-20 accent-[#F5D66E] sm:w-24" />
           <button type="button" onClick={() => onZoomChange(Math.min(5, Number((zoom + 0.5).toFixed(1))))} aria-label="Zoom in timeline"
-            className="rounded-lg border border-[#343434] bg-[#202020] p-1.5 text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
-            <ZoomIn size={13} />
+            className="rounded-lg border border-[#343434] bg-[#202020] p-1 text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
+            <ZoomIn size={12} />
           </button>
           <button type="button" onClick={() => onZoomChange(1)} aria-label="Fit timeline"
             className="inline-flex items-center gap-1 rounded-lg border border-[#343434] bg-[#202020] px-2 py-1 text-[11px] font-semibold text-[#A1A1AA] hover:bg-[#292929] hover:text-white">
             <Maximize2 size={11} /> Fit
           </button>
+          {onResetAll && (
+            <button type="button" onClick={onResetAll} disabled={!canReset} aria-label="Reset all edits"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#343434] bg-[#202020] px-2 py-1 text-[11px] font-semibold text-[#A1A1AA] hover:bg-[#292929] hover:text-white disabled:cursor-not-allowed disabled:opacity-30">
+              <RotateCcw size={11} /> Reset
+            </button>
+          )}
         </div>
       </div>
 
       <div className="flex overflow-hidden rounded-xl border border-[#343434] bg-[#111]">
         {/* Fixed track labels */}
         <div className="z-20 w-[76px] shrink-0 border-r border-[#343434] bg-[#171717] text-[10px] font-semibold text-[#888] sm:w-24">
-          <div className="h-7 border-b border-[#343434]" />
-          <div className="flex h-16 items-center gap-1.5 px-2 text-[#A1A1AA]"><Film size={13} className="text-emerald-400" /> Video</div>
-          <div className="flex h-10 items-center gap-1.5 border-t border-[#292929] px-2">
-            {audio?.muted || !hasAudio ? <VolumeX size={13} className="text-[#666]" /> : <Volume2 size={13} className="text-sky-400" />} Audio
+          <div className="h-6 border-b border-[#343434]" />
+          <div className="flex h-11 items-center gap-1.5 px-2 text-[#A1A1AA]"><Film size={12} className="text-emerald-400" /> Video</div>
+          <div className="flex h-7 items-center gap-1.5 border-t border-[#292929] px-2">
+            {(audio?.muted || !hasAudio) && !audio?.extraTrack ? (
+              <VolumeX size={12} className="text-[#666]" />
+            ) : (
+              <Volume2 size={12} className={audio?.extraTrack ? "text-[#F5D66E]" : "text-sky-400"} />
+            )}{" "}
+            Audio
           </div>
-          <div className="flex h-10 items-center gap-1.5 border-t border-[#292929] px-2"><Type size={13} className="text-[#F5D66E]" /> Text</div>
-          <div className="flex h-10 items-center gap-1.5 border-t border-[#292929] px-2"><Sparkles size={13} className="text-lime-400" /> Effects</div>
+          <div className="flex h-7 items-center gap-1.5 border-t border-[#292929] px-2"><Type size={12} className="text-[#F5D66E]" /> Text</div>
+          <div className="flex h-7 items-center gap-1.5 border-t border-[#292929] px-2"><Sparkles size={12} className="text-lime-400" /> Effects</div>
         </div>
 
         <div ref={scrollRef} className="min-w-0 flex-1 overflow-x-auto">
           <div ref={trackRef} style={{ width: `${zoom * 100}%`, minWidth: "100%" }} className="relative">
             {/* Time ruler */}
             <div onPointerDown={(e) => { e.preventDefault(); handleDisplaySeek(clientXToDisplayTime(e.clientX)); setDragState({ type: "playhead" }); }}
-              className="relative h-7 cursor-pointer border-b border-[#343434] bg-[#171717] text-[10px] font-mono text-[#777]">
+              className="relative h-6 cursor-pointer border-b border-[#343434] bg-[#171717] text-[10px] font-mono text-[#777]">
               {ticks.map((t, idx) => {
                 const left = timeToPct(t);
                 const isFirst = idx === 0 || left === 0;
                 return (
                   <div key={t} style={{ left: `${left}%` }}
                     className={`absolute top-0 flex flex-col ${isFirst ? "translate-x-0 items-start pl-1" : "-translate-x-1/2 items-center"}`}>
-                    <span className="h-2 w-px bg-[#454545]" />
-                    <span className="mt-0.5 whitespace-nowrap">{formatTimestamp(t, displayDuration < 15)}</span>
+                    <span className="h-1.5 w-px bg-[#454545]" />
+                    <span className="mt-0.5 whitespace-nowrap leading-none">{formatTimestamp(t, displayDuration < 15)}</span>
                   </div>
                 );
               })}
             </div>
 
             {/* Video track */}
-            <div onPointerDown={startLaneDrag} className="relative h-16 overflow-hidden bg-[#0d130f]">
+            <div onPointerDown={startLaneDrag} className="relative h-11 overflow-hidden bg-[#0d130f]">
               {thumbnails?.length > 0 && (
                 <div className="pointer-events-none absolute inset-0 flex opacity-35">
                   {thumbnails.map((th, idx) => <img key={idx} src={th.dataUrl} alt="" draggable={false} className="h-full flex-1 object-cover" />)}
@@ -204,7 +265,7 @@ export default function Timeline({
                   <div style={{ left: `${startPct}%`, width: `${Math.max(0.5, endPct - startPct)}%` }} onClick={() => onSelectSegment(singleSeg.id)}
                     className="absolute inset-y-1 rounded border border-emerald-400/70 bg-emerald-500/20">
                     <span className="pointer-events-none absolute left-2 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
-                      Video · {formatTimestamp(editedDuration)}
+                      Video · {formatTimestamp(editedDuration)}{singleSpeed !== 1 ? ` · ${singleSpeed}x` : ""}
                     </span>
                   </div>
                   <button type="button" data-handle="trim-start" aria-label="Trim start handle"
@@ -222,38 +283,167 @@ export default function Timeline({
                 <div className="relative flex h-full w-full gap-px py-1">
                   {layouts.map((seg, i) => {
                     const active = seg.id === selectedSegmentId;
+                    const segMuted = Boolean(seg.muted) || (seg.volume ?? 1) === 0;
                     return (
-                      <button key={seg.id} type="button" onClick={(e) => { e.stopPropagation(); onSelectSegment(seg.id); }}
+                      <div
+                        key={seg.id}
                         style={{ width: `${(seg.duration / editedDuration) * 100}%` }}
-                        className={`relative flex h-full flex-col justify-between rounded border px-2 py-1.5 text-left transition ${
-                          active ? "border-[#F5D66E] bg-emerald-500/25 ring-1 ring-[#F5D66E]/40" : "border-emerald-700/50 bg-emerald-900/30 hover:bg-emerald-800/35"
-                        }`}>
-                        <span className="truncate text-[10px] font-bold text-[#F5F5F5]">Clip {i + 1}</span>
-                        <span className="truncate font-mono text-[10px] text-emerald-200/70">{formatTimestamp(seg.sourceStart)}–{formatTimestamp(seg.sourceEnd)}</span>
-                      </button>
+                        className="relative h-full min-w-[22px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectSegment(seg.id);
+                          }}
+                          className={`relative flex h-full w-full flex-col justify-between rounded border px-2 py-1 text-left transition ${
+                            active
+                              ? "border-[#F5D66E] bg-emerald-500/25 ring-1 ring-[#F5D66E]/40"
+                              : "border-emerald-700/50 bg-emerald-900/30 hover:bg-emerald-800/35"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate text-[10px] font-bold text-[#F5F5F5]">Clip {i + 1}</span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {seg.speed !== 1 && (
+                                <span className="rounded bg-[#F5D66E]/20 px-1 font-mono text-[9px] font-bold text-[#F5D66E]">
+                                  {seg.speed}x
+                                </span>
+                              )}
+                              {segMuted && <VolumeX size={10} className="shrink-0 text-amber-300" />}
+                            </div>
+                          </div>
+                          <span className="truncate font-mono text-[10px] text-emerald-200/70">
+                            {formatTimestamp(seg.sourceStart)}–{formatTimestamp(seg.sourceEnd)}
+                          </span>
+                        </button>
+                        {active && (
+                          <>
+                            <button
+                              type="button"
+                              data-handle="trim-clip-start"
+                              aria-label={`Trim Clip ${i + 1} start handle`}
+                              title="Drag to trim clip start"
+                              onPointerDown={(e) => startClipTrim(e, seg, "start")}
+                              className="absolute inset-y-0 left-0 z-20 flex w-2.5 cursor-ew-resize items-center justify-center rounded-l bg-[#F5D66E] shadow hover:bg-[#ffe493]"
+                            >
+                              <span className="h-4 w-0.5 rounded-full bg-[#080808]" />
+                            </button>
+                            <button
+                              type="button"
+                              data-handle="trim-clip-end"
+                              aria-label={`Trim Clip ${i + 1} end handle`}
+                              title="Drag to trim clip end"
+                              onPointerDown={(e) => startClipTrim(e, seg, "end")}
+                              className="absolute inset-y-0 right-0 z-20 flex w-2.5 cursor-ew-resize items-center justify-center rounded-r bg-[#F5D66E] shadow hover:bg-[#ffe493]"
+                            >
+                              <span className="h-4 w-0.5 rounded-full bg-[#080808]" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
               )}
             </div>
 
-            {/* Original recording audio lane (global EDL audio controls remain in inspector) */}
+            {/* Original recording + added device audio lane */}
             <div onPointerDown={startLaneDrag} className={`${TRACK_ROW_CLASS} bg-[#0d111a]`}>
-              {isSingle ? (
-                <div style={{ left: `${startPct}%`, width: `${Math.max(0.5, endPct - startPct)}%` }}
-                  className={`absolute inset-y-1 rounded border ${audio?.muted || !hasAudio ? "border-[#343434] bg-[#292929]" : "border-sky-500/50 bg-sky-500/20"}`}>
-                  <span className="absolute left-2 top-1/2 -translate-y-1/2 truncate text-[10px] font-semibold text-sky-200">
-                    {!hasAudio ? "No audio track" : audio?.muted ? "Original audio · muted" : "Original audio"}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex h-full gap-px py-1">
-                  {layouts.map((seg) => (
-                    <div key={seg.id} style={{ width: `${(seg.duration / editedDuration) * 100}%` }}
-                      className={`rounded border ${audio?.muted || !hasAudio ? "border-[#343434] bg-[#292929]" : "border-sky-700/50 bg-sky-900/40"}`} />
-                  ))}
-                </div>
-              )}
+              {(() => {
+                const extra = audio?.extraTrack;
+                const extraStartEdited = Number(extra?.startAt) || 0;
+                const extraDur = Number(extra?.duration) || 0;
+                const extraEndEdited = extra
+                  ? extra.loop
+                    ? editedDuration
+                    : extraDur > 0
+                    ? Math.min(editedDuration, extraStartEdited + extraDur)
+                    : editedDuration
+                  : 0;
+                const extraLeft = extra ? timeToPct(overlayDisplayTime(extraStartEdited)) : 0;
+                const extraRight = extra ? timeToPct(overlayDisplayTime(extraEndEdited)) : 0;
+                const hasExtra = Boolean(extra && extraRight > extraLeft);
+                const splitRows = hasAudio && hasExtra;
+                const sourcePeaks = Array.isArray(audioPeaks) ? audioPeaks : [];
+                const extraPeaks = Array.isArray(extra?.peaks) ? extra.peaks : [];
+
+                return (
+                  <>
+                    {(hasAudio || !hasExtra) && (
+                      isSingle ? (
+                        <div
+                          style={{ left: `${startPct}%`, width: `${Math.max(0.5, endPct - startPct)}%` }}
+                          className={`absolute overflow-hidden rounded border ${
+                            splitRows ? "top-0.5 h-3" : "inset-y-1"
+                          } ${audio?.muted || singleSeg?.muted || !hasAudio ? "border-[#343434] bg-[#292929]" : "border-sky-500/50 bg-sky-500/20"}`}
+                        >
+                          {hasAudio && !audio?.muted && !singleSeg?.muted && sourcePeaks.length > 0 && (
+                            <div className="pointer-events-none absolute inset-0 flex items-center gap-px px-1 opacity-40">
+                              {sourcePeaks.map((pk, idx) => (
+                                <span
+                                  key={idx}
+                                  style={{ height: `${Math.max(18, Math.round(pk * 100))}%` }}
+                                  className="flex-1 rounded-full bg-sky-300"
+                                />
+                              ))}
+                            </div>
+                          )}
+                          <span className="relative z-10 flex h-full items-center truncate px-2 text-[9px] font-semibold text-sky-200">
+                            {!hasAudio ? "No audio track" : audio?.muted || singleSeg?.muted ? "Original audio · muted" : "Original audio"}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className={`flex gap-px ${splitRows ? "h-3.5 pt-0.5" : "h-full py-1"}`}>
+                          {layouts.map((seg, i) => {
+                            const segMuted = Boolean(audio?.muted) || Boolean(seg.muted) || (seg.volume ?? 1) === 0 || !hasAudio;
+                            return (
+                              <div
+                                key={seg.id}
+                                style={{ width: `${(seg.duration / editedDuration) * 100}%` }}
+                                className={`flex items-center truncate rounded border px-1.5 text-[9px] font-medium ${
+                                  segMuted ? "border-[#343434] bg-[#292929] text-[#777]" : "border-sky-700/50 bg-sky-900/40 text-sky-200/80"
+                                }`}
+                              >
+                                {!hasAudio ? "No audio" : segMuted ? `Clip ${i + 1} · muted` : `Audio ${i + 1}`}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )
+                    )}
+
+                    {hasExtra && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSeekEditedTime(extraStartEdited);
+                          onSelectAudioTool?.();
+                        }}
+                        style={{ left: `${extraLeft}%`, width: `${Math.max(1.5, extraRight - extraLeft)}%` }}
+                        title={`Added audio: ${extra.name} (starts at ${formatTimestamp(extraStartEdited)})`}
+                        className={`absolute flex items-center overflow-hidden rounded border border-[#F5D66E]/70 bg-[#F5D66E]/20 px-1.5 text-left text-[9px] font-semibold text-[#F5D66E] hover:bg-[#F5D66E]/30 ${
+                          splitRows ? "bottom-0.5 h-3" : "inset-y-1"
+                        }`}
+                      >
+                        {extraPeaks.length > 0 && (
+                          <span className="pointer-events-none absolute inset-0 flex items-center gap-px px-1 opacity-30">
+                            {extraPeaks.map((pk, idx) => (
+                              <span
+                                key={idx}
+                                style={{ height: `${Math.max(18, Math.round(pk * 100))}%` }}
+                                className="flex-1 rounded-full bg-[#F5D66E]"
+                              />
+                            ))}
+                          </span>
+                        )}
+                        <span className="relative z-10 truncate">♪ {extra.name}</span>
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
             </div>
 
             {/* Text overlays */}
@@ -265,7 +455,7 @@ export default function Timeline({
                 return (
                   <button key={text.id} type="button" onClick={(e) => { e.stopPropagation(); onSeekEditedTime(text.startTime); }}
                     style={{ left: `${left}%`, width: `${Math.max(1, right - left)}%` }}
-                    className="absolute inset-y-1 truncate rounded border border-[#F5D66E]/60 bg-[#F5D66E]/15 px-2 text-left text-[10px] font-semibold leading-8 text-[#F5D66E] hover:bg-[#F5D66E]/25"
+                    className="absolute inset-y-0.5 flex items-center truncate rounded border border-[#F5D66E]/60 bg-[#F5D66E]/15 px-2 text-left text-[10px] font-semibold text-[#F5D66E] hover:bg-[#F5D66E]/25"
                     title={`${text.text} (${formatTimestamp(text.startTime)}–${formatTimestamp(text.endTime)})`}>
                     #{index + 1} {text.text}
                   </button>
@@ -282,7 +472,7 @@ export default function Timeline({
                 return (
                   <button key={region.id} type="button" onClick={(e) => { e.stopPropagation(); onSeekEditedTime(region.startTime); }}
                     style={{ left: `${left}%`, width: `${Math.max(1, right - left)}%` }}
-                    className="absolute inset-y-1 truncate rounded border border-lime-500/50 bg-lime-500/15 px-2 text-left text-[10px] font-semibold leading-8 text-lime-300 hover:bg-lime-500/25"
+                    className="absolute inset-y-0.5 flex items-center truncate rounded border border-lime-500/50 bg-lime-500/15 px-2 text-left text-[10px] font-semibold text-lime-300 hover:bg-lime-500/25"
                     title={`${region.mode} (${formatTimestamp(region.startTime)}–${formatTimestamp(region.endTime)})`}>
                     {region.mode === "pixelate" ? "Pixelate" : "Blur"} #{index + 1}
                   </button>

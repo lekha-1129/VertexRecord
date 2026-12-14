@@ -1,4 +1,11 @@
 export const MIN_SEGMENT_DURATION = 0.2;
+export const SPEED_PRESETS = [0.5, 1, 1.5, 2];
+
+export function normalizeSegmentSpeed(speed) {
+  const s = Number(speed);
+  if (!Number.isFinite(s) || s <= 0) return 1;
+  return Math.max(0.25, Math.min(4, Number(s.toFixed(2))));
+}
 
 let idCounter = 1;
 export const nextId = (prefix = "item") => `${prefix}-${Date.now().toString(36)}-${idCounter++}`;
@@ -15,6 +22,7 @@ export function createInitialEdl(mediaInfo = {}) {
         id: "seg-initial",
         sourceStart: 0,
         sourceEnd: Number(duration.toFixed(3)),
+        speed: 1,
       },
     ],
     crop: {
@@ -48,19 +56,26 @@ export function createInitialEdl(mediaInfo = {}) {
 
 export function getEditedDuration(segments) {
   if (!segments?.length) return 0;
-  return segments.reduce((sum, seg) => sum + Math.max(0, seg.sourceEnd - seg.sourceStart), 0);
+  return segments.reduce((sum, seg) => {
+    const speed = normalizeSegmentSpeed(seg.speed);
+    return sum + Math.max(0, seg.sourceEnd - seg.sourceStart) / speed;
+  }, 0);
 }
 
 export function getSegmentLayouts(segments) {
   let cursor = 0;
   return (segments || []).map((seg, index) => {
-    const duration = Math.max(0, seg.sourceEnd - seg.sourceStart);
+    const speed = normalizeSegmentSpeed(seg.speed);
+    const sourceDuration = Math.max(0, seg.sourceEnd - seg.sourceStart);
+    const duration = sourceDuration / speed;
     const editedStart = cursor;
     const editedEnd = cursor + duration;
     cursor = editedEnd;
     return {
       ...seg,
+      speed,
       index,
+      sourceDuration,
       duration,
       editedStart,
       editedEnd,
@@ -81,10 +96,11 @@ export function editedTimeToSource(segments, editedTime) {
     const isLast = i === layouts.length - 1;
     if (clamped < seg.editedEnd || isLast) {
       const localTime = Math.max(0, Math.min(clamped - seg.editedStart, seg.duration));
+      const sourceTime = Math.min(seg.sourceEnd, seg.sourceStart + localTime * seg.speed);
       return {
         segmentIndex: i,
         segment: seg,
-        sourceTime: seg.sourceStart + localTime,
+        sourceTime,
         localTime,
         clampedEditedTime: clamped,
       };
@@ -105,7 +121,7 @@ export function sourceTimeToEdited(segments, segmentIndex, sourceTime) {
   const seg = layouts[segmentIndex];
   if (!seg) return 0;
   const clampedSource = Math.max(seg.sourceStart, Math.min(sourceTime, seg.sourceEnd));
-  return seg.editedStart + (clampedSource - seg.sourceStart);
+  return seg.editedStart + (clampedSource - seg.sourceStart) / seg.speed;
 }
 
 export function splitSegmentAt(segments, editedTime) {
@@ -122,15 +138,18 @@ export function splitSegmentAt(segments, editedTime) {
   }
 
   const splitPoint = Number(sourceTime.toFixed(3));
+  const rawSeg = segments[segmentIndex];
   const left = {
-    id: segment.id,
-    sourceStart: segment.sourceStart,
+    ...rawSeg,
+    id: rawSeg.id,
+    sourceStart: rawSeg.sourceStart,
     sourceEnd: splitPoint,
   };
   const right = {
+    ...rawSeg,
     id: nextId("seg"),
     sourceStart: splitPoint,
-    sourceEnd: segment.sourceEnd,
+    sourceEnd: rawSeg.sourceEnd,
   };
 
   const next = [...segments];
@@ -146,6 +165,47 @@ export function deleteSegmentById(segments, segmentId) {
   if (idx === -1) return { segments, error: "Segment not found." };
   const next = segments.filter((s) => s.id !== segmentId);
   return { segments: next, removedIndex: idx, error: null };
+}
+
+export function duplicateSegmentById(segments, segmentId) {
+  if (!segments?.length) return { segments: segments || [], error: "No segments available." };
+  const idx = segments.findIndex((s) => s.id === segmentId);
+  if (idx === -1) return { segments, error: "Segment not found." };
+  const copy = { ...segments[idx], id: nextId("seg") };
+  const next = [...segments];
+  next.splice(idx + 1, 0, copy);
+  return { segments: next, createdId: copy.id, error: null };
+}
+
+export function moveSegmentById(segments, segmentId, direction) {
+  if (!segments || segments.length <= 1) return { segments, error: null };
+  const idx = segments.findIndex((s) => s.id === segmentId);
+  const target = idx + (direction < 0 ? -1 : 1);
+  if (idx === -1 || target < 0 || target >= segments.length) {
+    return { segments, error: null };
+  }
+  const next = [...segments];
+  [next[idx], next[target]] = [next[target], next[idx]];
+  return { segments: next, error: null };
+}
+
+export function updateSegmentAudio(segments, segmentId, patch = {}) {
+  if (!segments?.length) return segments || [];
+  return segments.map((seg) => {
+    if (seg.id !== segmentId) return seg;
+    const nextMuted = patch.muted !== undefined ? Boolean(patch.muted) : Boolean(seg.muted);
+    const nextVol =
+      patch.volume !== undefined
+        ? Number(Math.max(0, Math.min(2, Number(patch.volume) || 0)).toFixed(2))
+        : seg.volume ?? 1;
+    return { ...seg, muted: nextMuted, volume: nextVol };
+  });
+}
+
+export function updateSegmentSpeed(segments, segmentId, speed) {
+  if (!segments?.length) return segments || [];
+  const nextSpeed = normalizeSegmentSpeed(speed);
+  return segments.map((seg) => (seg.id === segmentId ? { ...seg, speed: nextSpeed } : seg));
 }
 
 export function trimSegment(segments, segmentId, newStart, newEnd, originalDuration) {

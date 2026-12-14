@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   Check,
+  Copy,
   Crop,
   Droplets,
   MousePointer,
@@ -9,6 +12,7 @@ import {
   Plus,
   RotateCcw,
   Scissors,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Type,
@@ -17,13 +21,21 @@ import {
 } from "lucide-react";
 import {
   MIN_SEGMENT_DURATION,
+  SPEED_PRESETS,
+  deleteSegmentById,
+  duplicateSegmentById,
+  editedTimeToSource,
   formatTimestamp,
   getEditedDuration,
   getSegmentLayouts,
+  moveSegmentById,
   nextId,
+  normalizeSegmentSpeed,
   parseTimestamp,
   trimSegment,
+  updateSegmentAudio,
 } from "../../editor/edl";
+import { probeAudioFile } from "../../editor/mediaProbe";
 import { Button } from "../ui";
 
 const CROP_ASPECTS = [
@@ -36,6 +48,7 @@ const CROP_ASPECTS = [
 
 export default function ToolPanels({
   activeTool,
+  onSwitchTool,
   mediaInfo,
   edl,
   selectedSegmentId,
@@ -47,6 +60,7 @@ export default function ToolPanels({
   onSplitAtPlayhead,
   onDeleteSelected,
   onResetTrim,
+  onChangeSegmentSpeed,
   silenceHint,
   onAnalyzeSilence,
   analyzingSilence,
@@ -95,10 +109,39 @@ export default function ToolPanels({
     }
     setTrimErr("");
     onApplySegments(res.segments);
-    onSeekEditedTime(0);
+    const updatedLayout = getSegmentLayouts(res.segments).find((seg) => seg.id === selectedSeg.id);
+    onSeekEditedTime(updatedLayout ? updatedLayout.editedStart : 0);
+  };
+
+  const trimSelectedEdgeToPlayhead = (edge) => {
+    if (!selectedSeg) return;
+    const mapped = editedTimeToSource(edl.segments, editedTime);
+    if (mapped.segment?.id !== selectedSeg.id) {
+      setTrimErr(`Move the playhead inside Clip ${(selectedSeg.index ?? 0) + 1} to trim to playhead.`);
+      return;
+    }
+    const nextStart = edge === "start" ? mapped.sourceTime : selectedSeg.sourceStart;
+    const nextEnd = edge === "end" ? mapped.sourceTime : selectedSeg.sourceEnd;
+    const res = trimSegment(edl.segments, selectedSeg.id, nextStart, nextEnd, mediaInfo.duration);
+    if (res.error) {
+      setTrimErr(res.error);
+      return;
+    }
+    setTrimErr("");
+    onApplySegments(res.segments);
+    const updatedLayout = getSegmentLayouts(res.segments).find((seg) => seg.id === selectedSeg.id);
+    if (updatedLayout) {
+      onSeekEditedTime(edge === "start" ? updatedLayout.editedStart : Math.max(updatedLayout.editedStart, updatedLayout.editedEnd - 0.05));
+    }
   };
 
   if (activeTool === "trim") {
+    const selectedIdx = layouts.findIndex((s) => s.id === selectedSeg?.id);
+    const clipMuted = Boolean(selectedSeg?.muted);
+    const clipVolume = selectedSeg?.volume ?? 1;
+    const mappedPlayhead = editedTimeToSource(edl.segments, editedTime);
+    const playheadInSelected = mappedPlayhead.segment?.id === selectedSeg?.id;
+
     return (
       <div className="space-y-4">
         <div>
@@ -106,11 +149,41 @@ export default function ToolPanels({
           <p className="mt-1 text-xs text-slate-400">
             Drag the timeline handles or enter exact timestamps for{" "}
             <span className="font-semibold text-[#F5D66E]">
-              {edl.segments.length > 1 ? `Clip ${(selectedSeg?.index ?? 0) + 1}` : "the recording"}
+              {layouts.length > 1 ? `Clip ${(selectedSeg?.index ?? 0) + 1}` : "the recording"}
             </span>
             .
           </p>
         </div>
+
+        {layouts.length > 1 && (
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Select Split Clip ({layouts.length})
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {layouts.map((seg, i) => {
+                const active = seg.id === selectedSeg?.id;
+                return (
+                  <button
+                    key={seg.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectSegment(seg.id);
+                      onSeekEditedTime(seg.editedStart);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      active
+                        ? "border-[#F5D66E] bg-[#F5D66E]/20 text-[#F5D66E]"
+                        : "border-[#343434] bg-[#202020] text-slate-300 hover:bg-[#292929] hover:text-white"
+                    }`}
+                  >
+                    Clip {i + 1}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <form onSubmit={applyExactTrim} className="space-y-3">
           <div className="grid grid-cols-2 gap-2.5">
@@ -140,6 +213,27 @@ export default function ToolPanels({
             </div>
           </div>
 
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => trimSelectedEdgeToPlayhead("start")}
+              disabled={!playheadInSelected}
+              title="Trim clip start to current playhead"
+              className="rounded-xl border border-[#343434] bg-[#202020] px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:border-[#F5D66E]/40 hover:text-white disabled:opacity-40"
+            >
+              Set In at Playhead
+            </button>
+            <button
+              type="button"
+              onClick={() => trimSelectedEdgeToPlayhead("end")}
+              disabled={!playheadInSelected}
+              title="Trim clip end to current playhead"
+              className="rounded-xl border border-[#343434] bg-[#202020] px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:border-[#F5D66E]/40 hover:text-white disabled:opacity-40"
+            >
+              Set Out at Playhead
+            </button>
+          </div>
+
           {trimErr && (
             <div role="alert" className="flex items-start gap-1.5 rounded-xl border border-rose-400/30 bg-rose-500/10 p-2.5 text-xs text-rose-200">
               <AlertCircle size={14} className="mt-0.5 shrink-0" />
@@ -163,6 +257,145 @@ export default function ToolPanels({
             </Button>
           </div>
         </form>
+
+        {selectedSeg && onChangeSegmentSpeed && (
+          <div className="space-y-2 rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                {layouts.length > 1 ? `Clip ${selectedIdx + 1} Speed` : "Playback Speed"}
+              </span>
+              <span className="font-mono text-[11px] font-bold text-[#F5D66E]">
+                {normalizeSegmentSpeed(selectedSeg.speed)}x
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Clip playback speed">
+              {SPEED_PRESETS.map((spd) => {
+                const active = Math.abs(normalizeSegmentSpeed(selectedSeg.speed) - spd) < 0.01;
+                return (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => onChangeSegmentSpeed(selectedSeg.id, spd)}
+                    aria-pressed={active}
+                    className={`rounded-lg border py-1.5 font-mono text-xs font-bold transition ${
+                      active
+                        ? "border-[#F5D66E] bg-[#F5D66E] text-[#080808]"
+                        : "border-[#343434] bg-[#292929] text-slate-300 hover:border-[#F5D66E]/40 hover:text-white"
+                    }`}
+                  >
+                    {spd}x
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {layouts.length > 1 && selectedSeg && (
+          <div className="space-y-3 rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                Clip {selectedIdx + 1} Actions
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={selectedIdx <= 0}
+                  onClick={() => {
+                    const res = moveSegmentById(edl.segments, selectedSeg.id, -1);
+                    onApplySegments(res.segments, selectedSeg.id);
+                  }}
+                  title="Move clip earlier"
+                  aria-label="Move clip left"
+                  className="rounded-lg border border-[#343434] bg-[#292929] p-1.5 text-slate-300 hover:text-white disabled:opacity-35"
+                >
+                  <ArrowLeft size={12} />
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIdx < 0 || selectedIdx >= layouts.length - 1}
+                  onClick={() => {
+                    const res = moveSegmentById(edl.segments, selectedSeg.id, 1);
+                    onApplySegments(res.segments, selectedSeg.id);
+                  }}
+                  title="Move clip later"
+                  aria-label="Move clip right"
+                  className="rounded-lg border border-[#343434] bg-[#292929] p-1.5 text-slate-300 hover:text-white disabled:opacity-35"
+                >
+                  <ArrowRight size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = duplicateSegmentById(edl.segments, selectedSeg.id);
+                    if (!res.error) onApplySegments(res.segments, res.createdId);
+                  }}
+                  title="Duplicate this clip"
+                  aria-label="Duplicate clip"
+                  className="rounded-lg border border-[#343434] bg-[#292929] p-1.5 text-slate-300 hover:border-[#F5D66E]/40 hover:text-[#F5D66E]"
+                >
+                  <Copy size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={onDeleteSelected}
+                  title="Delete this clip"
+                  aria-label="Delete clip"
+                  className="rounded-lg border border-[#343434] bg-[#292929] p-1.5 text-slate-300 hover:border-rose-400/50 hover:text-rose-300"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            </div>
+
+            {mediaInfo.hasAudio && (
+              <div className="space-y-2 border-t border-[#2e2e2e] pt-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-slate-300">Clip Audio</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onApplySegments(
+                        updateSegmentAudio(edl.segments, selectedSeg.id, { muted: !clipMuted }),
+                        selectedSeg.id
+                      )
+                    }
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
+                      clipMuted
+                        ? "border-rose-400/40 bg-rose-500/15 text-rose-200"
+                        : "border-[#343434] bg-[#292929] text-slate-200 hover:border-[#F5D66E]/40"
+                    }`}
+                  >
+                    {clipMuted ? <VolumeX size={11} /> : <Volume2 size={11} />}
+                    {clipMuted ? "Clip Muted" : "Audio On"}
+                  </button>
+                </div>
+                <div>
+                  <div className="mb-1 flex justify-between text-[11px] text-slate-400">
+                    <span>Clip Volume</span>
+                    <span className="font-mono text-white">{Math.round(clipVolume * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="2"
+                    step="0.05"
+                    disabled={clipMuted}
+                    value={clipVolume}
+                    aria-label="Clip volume"
+                    onChange={(e) =>
+                      onApplySegments(
+                        updateSegmentAudio(edl.segments, selectedSeg.id, { volume: Number(e.target.value) }),
+                        selectedSeg.id
+                      )
+                    }
+                    className="h-1.5 w-full accent-[#F5D66E] disabled:opacity-40"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="border-t border-[#343434] pt-3">
           <button
@@ -223,37 +456,110 @@ export default function ToolPanels({
           <Scissors size={14} /> Split at Playhead (S)
         </Button>
 
+        {selectedSeg && onChangeSegmentSpeed && (
+          <div className="space-y-2 rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                {layouts.length > 1 ? `Clip ${(selectedSeg.index ?? 0) + 1} Speed` : "Clip Speed"}
+              </span>
+              <span className="font-mono text-[11px] font-bold text-[#F5D66E]">
+                {normalizeSegmentSpeed(selectedSeg.speed)}x
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Selected split clip speed">
+              {SPEED_PRESETS.map((spd) => {
+                const active = Math.abs(normalizeSegmentSpeed(selectedSeg.speed) - spd) < 0.01;
+                return (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => onChangeSegmentSpeed(selectedSeg.id, spd)}
+                    aria-pressed={active}
+                    className={`rounded-lg border py-1.5 font-mono text-xs font-bold transition ${
+                      active
+                        ? "border-[#F5D66E] bg-[#F5D66E] text-[#080808]"
+                        : "border-[#343434] bg-[#292929] text-slate-300 hover:border-[#F5D66E]/40 hover:text-white"
+                    }`}
+                  >
+                    {spd}x
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="space-y-1.5">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
             Timeline Segments ({layouts.length})
           </div>
-          <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+          <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
             {layouts.map((seg, i) => {
               const active = seg.id === selectedSegmentId;
               return (
-                <button
+                <div
                   key={seg.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectSegment(seg.id);
-                    onSeekEditedTime(seg.editedStart);
-                  }}
-                  className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-xs transition ${
                     active
                       ? "border-[#F5D66E]/60 bg-[#F5D66E]/15 text-white"
-                      : "border-[#343434] bg-[#202020] text-slate-300 hover:bg-white/[0.07]"
+                      : "border-[#343434] bg-[#202020] text-slate-300 hover:bg-white/[0.05]"
                   }`}
                 >
-                  <div>
-                    <div className="font-bold">Clip {i + 1}</div>
-                    <div className="font-mono text-[10px] text-slate-400">
-                      Source {formatTimestamp(seg.sourceStart)} → {formatTimestamp(seg.sourceEnd)}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectSegment(seg.id);
+                      onSeekEditedTime(seg.editedStart);
+                    }}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex items-center gap-1.5 font-bold">
+                      <span>Clip {i + 1}</span>
+                      <span className="font-mono text-[10px] font-semibold text-[#F5D66E]">
+                        {formatTimestamp(seg.duration)}
+                      </span>
+                      {seg.speed !== 1 && (
+                        <span className="rounded bg-[#F5D66E]/20 px-1 font-mono text-[10px] font-bold text-[#F5D66E]">
+                          {seg.speed}x
+                        </span>
+                      )}
                     </div>
+                    <div className="truncate font-mono text-[10px] text-slate-400">
+                      {formatTimestamp(seg.sourceStart)} → {formatTimestamp(seg.sourceEnd)}
+                    </div>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectSegment(seg.id);
+                        onSeekEditedTime(seg.editedStart);
+                        onSwitchTool?.("trim");
+                      }}
+                      title={`Trim Clip ${i + 1}`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#F5D66E]/35 bg-[#F5D66E]/15 px-2 py-1 text-[11px] font-semibold text-[#F5D66E] transition hover:bg-[#F5D66E]/25"
+                    >
+                      <SlidersHorizontal size={11} /> Trim
+                    </button>
+                    {layouts.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = deleteSegmentById(edl.segments, seg.id);
+                          if (!res.error) {
+                            const nextSel = res.segments[Math.min(res.removedIndex, res.segments.length - 1)]?.id;
+                            onApplySegments(res.segments, nextSel);
+                          }
+                        }}
+                        title={`Delete Clip ${i + 1}`}
+                        aria-label={`Delete Clip ${i + 1}`}
+                        className="rounded-lg border border-[#343434] bg-[#292929] p-1 text-slate-400 transition hover:border-rose-400/50 hover:text-rose-300"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
                   </div>
-                  <span className="font-mono text-[11px] font-semibold text-[#F5D66E]">
-                    {formatTimestamp(seg.duration)}
-                  </span>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -475,16 +781,26 @@ export default function ToolPanels({
   if (activeTool === "audio") {
     const a = edl.audio;
     const extra = a.extraTrack || null;
-    const handlePickAudio = (e) => {
+    const handlePickAudio = async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
       if (extra?.url) URL.revokeObjectURL(extra.url);
       const url = URL.createObjectURL(file);
+      e.target.value = "";
+      const meta = await probeAudioFile(file).catch(() => ({ duration: 0, peaks: [] }));
       onUpdateAudio({
         ...a,
-        extraTrack: { name: file.name, url, file, volume: 1, startAt: 0, loop: false },
+        extraTrack: {
+          name: file.name,
+          url,
+          file,
+          volume: 1,
+          startAt: 0,
+          loop: false,
+          duration: meta.duration || 0,
+          peaks: meta.peaks || [],
+        },
       });
-      e.target.value = "";
     };
     const removeExtraAudio = () => {
       if (extra?.url) URL.revokeObjectURL(extra.url);
@@ -496,9 +812,18 @@ export default function ToolPanels({
           <Volume2 size={14} /> Audio Controls
         </h3>
 
-        {!mediaInfo.hasAudio && (
+        {mediaInfo.hasAudio ? (
+          <div className="flex items-center justify-between rounded-xl border border-sky-400/25 bg-sky-500/10 px-2.5 py-2 text-[11px] text-sky-200">
+            <span>Original video audio extracted</span>
+            {mediaInfo.audioPeaks?.length > 0 && (
+              <span className="font-mono text-[10px] text-sky-300/80">Waveform ready</span>
+            )}
+          </div>
+        ) : (
           <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
-            This recording has no detected audio track. Video-only export will preserve synchronization cleanly.
+            {extra
+              ? "Source video has no audio track — playing your added audio track."
+              : "This recording has no detected audio track. You can add background audio or voiceover below."}
           </div>
         )}
 
@@ -582,8 +907,15 @@ export default function ToolPanels({
           {extra ? (
             <div className="space-y-2.5 pt-1 border-t border-white/10">
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="truncate font-medium text-slate-200" title={extra.name}>{extra.name}</span>
-                <button type="button" onClick={removeExtraAudio} className="text-rose-400 hover:text-rose-300" title="Remove added audio">
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-slate-200" title={extra.name}>{extra.name}</div>
+                  {extra.duration > 0 && (
+                    <div className="font-mono text-[10px] text-[#F5D66E]">
+                      Length {formatTimestamp(extra.duration)}
+                    </div>
+                  )}
+                </div>
+                <button type="button" onClick={removeExtraAudio} className="shrink-0 text-rose-400 hover:text-rose-300" title="Remove added audio">
                   <Trash2 size={13} />
                 </button>
               </div>

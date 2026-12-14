@@ -11,6 +11,8 @@ import {
 } from "../../editor/exportEngine";
 import { probeExportCapabilities } from "../../editor/mediaProbe";
 import { saveRecordingToCloud } from "../../utils/saveRecording";
+import { recordDownload } from "../../utils/recordingStats";
+import { useAuth } from "../../AuthContext";
 import { Button } from "../ui";
 
 export default function ExportModal({
@@ -22,6 +24,7 @@ export default function ExportModal({
   title,
   onSavedToLibrary,
 }) {
+  const { user } = useAuth();
   const [caps, setCaps] = useState(null);
   const [format, setFormat] = useState("webm");
   const [resolutionId, setResolutionId] = useState("original");
@@ -124,6 +127,7 @@ export default function ExportModal({
     a.href = exported.url;
     a.download = `${safeName}-edited.${exported.format}`;
     a.click();
+    recordDownload(user?.id);
     toast.success("Download started");
   };
 

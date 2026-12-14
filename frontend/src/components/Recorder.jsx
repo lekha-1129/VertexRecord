@@ -11,6 +11,8 @@ import { isDocumentPipSupported, openPipToolbar } from "../utils/pipToolbar";
 import { connectCompanionBridge } from "../utils/companionBridge";
 import { QUALITIES, FPS_OPTIONS, fmtBytes, fmtDuration } from "../constants";
 import { saveRecordingToCloud } from "../utils/saveRecording";
+import { recordDownload } from "../utils/recordingStats";
+import { useAuth } from "../AuthContext";
 import VideoEditor from "./editor/VideoEditor";
 import { Button } from "./ui";
 
@@ -18,7 +20,9 @@ const pickMime = () =>
   ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t));
 
 export default function Recorder({ onSaved }) {
+  const { user } = useAuth();
   const [phase, setPhase] = useState("idle"); // idle | countdown | recording | paused | review
+  const [immersive, setImmersive] = useState(true);
   const [filterNotifications, setFilterNotifications] = useState(false);
   const [cameraEnabled, setCameraEnabled] = useState(false);
   const [cameraStream, setCameraStream] = useState(null);
@@ -196,6 +200,12 @@ export default function Recorder({ onSaved }) {
     }
     begin(recordStream, quality, settings, requestedFps);
   };
+
+  useEffect(() => {
+    const onStart = () => start();
+    window.addEventListener("vertex-start-recording", onStart);
+    return () => window.removeEventListener("vertex-start-recording", onStart);
+  });
 
   const togglePause = useCallback(() => {
     const rec = recRef.current;
@@ -376,22 +386,27 @@ export default function Recorder({ onSaved }) {
     a.href = result.url;
     a.download = `${title.trim().replace(/[^\w\- ]+/g, "") || "recording"}.webm`;
     a.click();
+    recordDownload(user?.id);
   };
 
   const live = phase === "recording" || phase === "paused";
 
   if (phase === "editing" && result) {
     return (
-      <VideoEditor
-        recording={{ ...result, title }}
-        onBack={() => setPhase("review")}
-        onSavedToLibrary={onSaved}
-      />
+      <div className="fixed inset-0 z-50 overflow-hidden bg-[#080808]">
+        <VideoEditor
+          recording={{ ...result, title }}
+          onBack={() => setPhase("review")}
+          onSavedToLibrary={onSaved}
+          immersive={immersive}
+          setImmersive={setImmersive}
+        />
+      </div>
     );
   }
 
   return (
-    <section className="glass relative overflow-hidden p-6 sm:p-8">
+    <section id="recorder-section" className="glass relative overflow-hidden p-6 sm:p-8">
       <>
         {(phase === "idle" || phase === "countdown") && (
           <motion.div key="setup" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}>
