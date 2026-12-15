@@ -16,7 +16,12 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     SUPABASE_JWT_SECRET: str = ""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Google Gemini AI & TTS
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_TTS_MODEL: str = "gemini-2.5-flash-preview-tts"
+
+    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
 
 settings = Settings()

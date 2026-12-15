@@ -1,3 +1,6 @@
+import { buildFilterCssForSegment, computeSmoothZoomRect } from "./effectCatalog.js";
+import { DEFAULT_TEXT_FONT, buildCanvasFontString } from "./fontCatalog.js";
+
 /**
  * Shared frame compositor used by both the live editor preview canvas
  * and the offline/browser-native export pipeline so preview and export match.
@@ -122,7 +125,12 @@ function drawTextOverlay(ctx, outWidth, outHeight, overlay) {
   const lineHeight = Math.round(fontSize * 1.28);
 
   ctx.save();
-  ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif`;
+  ctx.font = buildCanvasFontString({
+    fontFamily: overlay.fontFamily || DEFAULT_TEXT_FONT.fontFamily,
+    fontWeight: overlay.fontWeight || DEFAULT_TEXT_FONT.fontWeight,
+    fontStyle: overlay.fontStyle || DEFAULT_TEXT_FONT.fontStyle,
+    fontSize,
+  });
   ctx.textBaseline = "middle";
   ctx.textAlign = "center";
 
@@ -204,6 +212,66 @@ function drawCursorHighlight(ctx, outWidth, outHeight, srcWidth, srcHeight, crop
   ctx.restore();
 }
 
+function drawEffectOverlays(ctx, outWidth, outHeight, activeEffects) {
+  for (let i = 0; i < activeEffects.length; i++) {
+    const fx = activeEffects[i];
+    const intensity = Math.max(0, Math.min(1, Number(fx.intensity) ?? 0.7));
+    if (intensity <= 0.005) continue;
+
+    if (fx.presetId === "cool") {
+      ctx.save();
+      ctx.fillStyle = `rgba(56, 189, 248, ${(0.08 * intensity).toFixed(3)})`;
+      ctx.fillRect(0, 0, outWidth, outHeight);
+      ctx.restore();
+    } else if (fx.presetId === "cinematic") {
+      ctx.save();
+      ctx.globalCompositeOperation = "soft-light";
+      const grad = ctx.createLinearGradient(0, 0, outWidth, outHeight);
+      grad.addColorStop(0, `rgba(245, 158, 11, ${(0.22 * intensity).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(13, 148, 136, ${(0.26 * intensity).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, outWidth, outHeight);
+      ctx.restore();
+    } else if (fx.presetId === "bloom") {
+      const softness = Math.max(0.1, Math.min(1, Number(fx.softness) ?? 0.5));
+      const blurPx = Math.max(4, Math.round(18 * softness * (outHeight / 720)));
+      const { canvas: sc, ctx: sctx } = getScratch(outWidth, outHeight);
+      sctx.save();
+      sctx.clearRect(0, 0, outWidth, outHeight);
+      if ("filter" in sctx) {
+        sctx.filter = `blur(${blurPx}px) brightness(1.15)`;
+      }
+      sctx.drawImage(ctx.canvas, 0, 0, outWidth, outHeight);
+      if ("filter" in sctx) sctx.filter = "none";
+      sctx.restore();
+
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      ctx.globalAlpha = 0.42 * intensity;
+      ctx.drawImage(sc, 0, 0, outWidth, outHeight);
+      ctx.restore();
+    } else if (fx.presetId === "vignette") {
+      const softness = Math.max(0.1, Math.min(1, Number(fx.softness) ?? 0.55));
+      const innerR = Math.min(outWidth, outHeight) * (0.22 + 0.28 * softness);
+      const outerR = Math.hypot(outWidth, outHeight) * 0.55;
+      ctx.save();
+      const grad = ctx.createRadialGradient(
+        outWidth / 2,
+        outHeight / 2,
+        innerR,
+        outWidth / 2,
+        outHeight / 2,
+        outerR
+      );
+      grad.addColorStop(0, "rgba(0,0,0,0)");
+      grad.addColorStop(1, `rgba(0,0,0,${(0.78 * intensity).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, outWidth, outHeight);
+      ctx.restore();
+    }
+  }
+}
+
 export function renderCompositeFrame({
   ctx,
   source,
@@ -223,23 +291,47 @@ export function renderCompositeFrame({
     ? { sx: 0, sy: 0, sw: srcWidth, sh: srcHeight }
     : getCroppedSourceRect(srcWidth, srcHeight, edl?.crop);
 
+  const activeEffects = (edl?.effectSegments || []).filter(
+    (fx) => editedTime >= fx.startTime - 0.001 && editedTime <= fx.endTime + 0.001
+  );
+
+  let drawRect = cropRect;
+  const filterParts = [];
+  for (let i = 0; i < activeEffects.length; i++) {
+    const fx = activeEffects[i];
+    if (fx.kind === "filter") {
+      const css = buildFilterCssForSegment(fx);
+      if (css) filterParts.push(css);
+    } else if (fx.presetId === "zoom" && !skipCrop) {
+      drawRect = computeSmoothZoomRect(drawRect, fx, editedTime);
+    }
+  }
+
   ctx.save();
   ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, outWidth, outHeight);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
+  if ("filter" in ctx && filterParts.length > 0) {
+    ctx.filter = filterParts.join(" ");
+  }
   ctx.drawImage(
     source,
-    cropRect.sx,
-    cropRect.sy,
-    cropRect.sw,
-    cropRect.sh,
+    drawRect.sx,
+    drawRect.sy,
+    drawRect.sw,
+    drawRect.sh,
     0,
     0,
     outWidth,
     outHeight
   );
+  if ("filter" in ctx) ctx.filter = "none";
   ctx.restore();
+
+  if (activeEffects.length > 0) {
+    drawEffectOverlays(ctx, outWidth, outHeight, activeEffects);
+  }
 
   // 1. Privacy blur / pixelation regions (baked before text overlays so text remains readable)
   const blurs = edl?.blurRegions || [];

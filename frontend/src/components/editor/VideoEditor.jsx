@@ -18,13 +18,16 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Sparkles,
   Plus,
   Trash2,
   Type,
   Undo2,
   Volume2,
   VolumeX,
+  Wand2,
 } from "lucide-react";
+import { api, errMsg } from "../../api";
 import { fmtBytes } from "../../constants";
 import {
   SPEED_PRESETS,
@@ -43,10 +46,19 @@ import {
   undoHistory,
   updateSegmentSpeed,
 } from "../../editor/edl";
+import {
+  AI_VOICE_OPTIONS,
+  base64WavToFile,
+  buildTextOverlaysFromBeats,
+  mergeAiTextOverlays,
+  sampleVideoFramesForAi,
+} from "../../editor/aiScript";
 import { computeExportDimensions } from "../../editor/exportEngine";
+import { ensureFontLoaded } from "../../editor/fontCatalog";
 import {
   detectSilenceIntervals,
   generateTimelineThumbnails,
+  probeAudioFile,
   probeVideoBlob,
   seekVideo,
 } from "../../editor/mediaProbe";
@@ -67,6 +79,8 @@ const SIDEBAR_TOOLS = [
   { id: "audio", label: "Audio", icon: Volume2 },
   { id: "text", label: "Text", icon: Type },
   { id: "blur", label: "Blur", icon: Droplets },
+  { id: "effects", label: "Filters", icon: Sparkles },
+  { id: "ai", label: "AI Voice", icon: Wand2 },
 ];
 
 export default function VideoEditor({
@@ -92,9 +106,11 @@ export default function VideoEditor({
   const [draftCrop, setDraftCrop] = useState(null);
   const [draftTexts, setDraftTexts] = useState(null);
   const [draftBlurs, setDraftBlurs] = useState(null);
+  const [draftEffects, setDraftEffects] = useState(null);
   const draftCropRef = useRef(null);
   const draftTextsRef = useRef(null);
   const draftBlursRef = useRef(null);
+  const draftEffectsRef = useRef(null);
 
   const activeSegments = draftSegments || edl.segments;
   const activeEdl = useMemo(
@@ -104,8 +120,9 @@ export default function VideoEditor({
       crop: draftCrop || edl.crop,
       textOverlays: draftTexts || edl.textOverlays,
       blurRegions: draftBlurs || edl.blurRegions,
+      effectSegments: draftEffects || edl.effectSegments || [],
     }),
-    [edl, draftSegments, draftCrop, draftTexts, draftBlurs]
+    [edl, draftSegments, draftCrop, draftTexts, draftBlurs, draftEffects]
   );
 
   const [activeTool, setActiveTool] = useState("trim");
@@ -113,6 +130,7 @@ export default function VideoEditor({
   const [showCropBox, setShowCropBox] = useState(true);
   const [selectedTextId, setSelectedTextId] = useState(null);
   const [selectedBlurId, setSelectedBlurId] = useState(null);
+  const [selectedEffectId, setSelectedEffectId] = useState(null);
   const [editedTime, setEditedTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [previewVolume, setPreviewVolume] = useState(1);
@@ -174,6 +192,19 @@ export default function VideoEditor({
 
   const [silenceHint, setSilenceHint] = useState("");
   const [analyzingSilence, setAnalyzingSilence] = useState(false);
+  const [aiState, setAiState] = useState({
+    summary: "",
+    beats: [],
+    messages: [],
+    voiceName: AI_VOICE_OPTIONS[0].id,
+    paceMode: "fit",
+    autoCaptions: true,
+    tone: "clear, concise tutorial",
+    analyzing: false,
+    chatting: false,
+    synthesizing: false,
+    lastBeatTimings: null,
+  });
 
   const videoRef = useRef(null);
   const extraAudioRef = useRef(null);
@@ -359,7 +390,7 @@ export default function VideoEditor({
       }
 
       const target = extra.loop && trackDur > 0 ? offset % trackDur : offset;
-      if (extraAudio.readyState >= 1 && Math.abs((extraAudio.currentTime || 0) - target) > 0.25) {
+      if (extraAudio.readyState >= 1 && Math.abs((extraAudio.currentTime || 0) - target) > 0.12) {
         try {
           extraAudio.currentTime = Math.max(0, target);
         } catch {}
@@ -486,6 +517,23 @@ export default function VideoEditor({
       }
     }
   }, [activeEdl, previewDims.width, previewDims.height, loadingMedia]);
+
+  // Ensure newly selected text overlay fonts redraw the canvas once loaded
+  useEffect(() => {
+    const overlays = activeEdl.textOverlays || [];
+    if (!overlays.length) return;
+    let alive = true;
+    Promise.all(overlays.map((t) => ensureFontLoaded(t.fontFamily, t.fontWeight, t.fontStyle))).then(() => {
+      if (!alive || loadingMedia || isPlayingRef.current) return;
+      const mapped = editedTimeToSource(activeSegments, editedTime);
+      if (videoRef.current && videoRef.current.readyState >= 2) {
+        drawCurrentFrame(mapped.clampedEditedTime, mapped.sourceTime);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activeEdl.textOverlays, activeSegments, editedTime, loadingMedia, drawCurrentFrame]);
 
   const stopPlayback = useCallback(() => {
     isPlayingRef.current = false;
@@ -616,6 +664,8 @@ export default function VideoEditor({
     setDraftCrop(null);
     setDraftTexts(null);
     setDraftBlurs(null);
+    setDraftEffects(null);
+    draftEffectsRef.current = null;
     setHistory((h) => undoHistory(h));
   }, [stopPlayback]);
 
@@ -625,6 +675,8 @@ export default function VideoEditor({
     setDraftCrop(null);
     setDraftTexts(null);
     setDraftBlurs(null);
+    setDraftEffects(null);
+    draftEffectsRef.current = null;
     setHistory((h) => redoHistory(h));
   }, [stopPlayback]);
 
@@ -635,11 +687,14 @@ export default function VideoEditor({
     setDraftCrop(null);
     setDraftTexts(null);
     setDraftBlurs(null);
+    setDraftEffects(null);
+    draftEffectsRef.current = null;
     const fresh = createInitialEdl(mediaInfo);
     commitEdl(fresh);
     setSelectedSegmentId(fresh.segments[0].id);
     setSelectedTextId(null);
     setSelectedBlurId(null);
+    setSelectedEffectId(null);
     setEditedTime(0);
     toast.success("All edits reset");
   }, [mediaInfo, stopPlayback, commitEdl]);
@@ -819,6 +874,151 @@ export default function VideoEditor({
     stopPlayback();
     await onOpenRecording(rec);
   };
+
+  const handleAnalyzeVideoForAi = useCallback(async () => {
+    if (!recording?.blob) return;
+    setAiState((s) => ({ ...s, analyzing: true }));
+    try {
+      const frames = await sampleVideoFramesForAi(recording.blob, activeSegments, 8);
+      const res = await api.post("/ai/analyze", {
+        duration: Math.max(0.5, editedDuration),
+        title: title || "Screen Recording",
+        tone: aiState.tone,
+        frames,
+      });
+      const beats = res.data?.beats || [];
+      const summary = res.data?.summary || "";
+      setAiState((s) => ({
+        ...s,
+        analyzing: false,
+        summary,
+        beats,
+        lastBeatTimings: null,
+        messages: [
+          ...s.messages,
+          { role: "assistant", content: summary ? `Analyzed video: ${summary}` : `Generated ${beats.length} script beats.` },
+        ],
+      }));
+      toast.success(`Generated ${beats.length} script beats`);
+    } catch (err) {
+      setAiState((s) => ({ ...s, analyzing: false }));
+      toast.error(err?.response?.data?.detail || errMsg(err));
+    }
+  }, [recording?.blob, activeSegments, editedDuration, title, aiState.tone]);
+
+  const handleAiChatRefine = useCallback(
+    async (userPrompt) => {
+      const clean = String(userPrompt || "").trim();
+      if (!clean) return;
+      const nextMessages = [...aiState.messages, { role: "user", content: clean }];
+      setAiState((s) => ({ ...s, chatting: true, messages: nextMessages }));
+      try {
+        const res = await api.post("/ai/chat", {
+          duration: Math.max(0.5, editedDuration),
+          title: title || "Screen Recording",
+          beats: aiState.beats,
+          messages: nextMessages,
+          userPrompt: clean,
+        });
+        const updatedBeats = res.data?.beats || aiState.beats;
+        const reply = res.data?.reply || "Updated script.";
+        setAiState((s) => ({
+          ...s,
+          chatting: false,
+          beats: updatedBeats,
+          lastBeatTimings: null,
+          messages: [...nextMessages, { role: "assistant", content: reply }],
+        }));
+      } catch (err) {
+        setAiState((s) => ({ ...s, chatting: false }));
+        toast.error(err?.response?.data?.detail || errMsg(err));
+      }
+    },
+    [aiState.messages, aiState.beats, editedDuration, title]
+  );
+
+  const handleGenerateAiVoiceover = useCallback(async () => {
+    if (!aiState.beats.length) {
+      toast.error("Analyze the video or add at least one script beat first.");
+      return;
+    }
+    stopPlayback();
+    setAiState((s) => ({ ...s, synthesizing: true }));
+    try {
+      const res = await api.post(
+        "/ai/voiceover",
+        {
+          beats: aiState.beats,
+          voiceName: aiState.voiceName,
+          paceMode: aiState.paceMode,
+        },
+        { timeout: 120000 }
+      );
+      const { audioBase64, beatTimings, provider } = res.data || {};
+      if (!audioBase64) throw new Error("No voiceover audio returned");
+
+      const file = base64WavToFile(audioBase64, "AI Voiceover.wav");
+      const probed = await probeAudioFile(file);
+      const timingMap = new Map((beatTimings || []).map((t) => [t.id, t]));
+      const syncedBeats =
+        aiState.paceMode === "extend"
+          ? aiState.beats.map((b) => {
+              const t = timingMap.get(b.id);
+              return t ? { ...b, startTime: t.startTime, endTime: t.endTime } : b;
+            })
+          : aiState.beats;
+
+      const generatedCaptions = aiState.autoCaptions
+        ? buildTextOverlaysFromBeats(syncedBeats, beatTimings)
+        : null;
+
+      commitEdl((prev) => ({
+        ...prev,
+        audio: {
+          ...prev.audio,
+          extraTrack: {
+            name: file.name,
+            url: URL.createObjectURL(file),
+            file,
+            volume: prev.audio?.extraTrack?.volume ?? 1,
+            startAt: 0,
+            loop: false,
+            duration: probed.duration || res.data.totalDuration || 0,
+            peaks: probed.peaks || [],
+          },
+        },
+        textOverlays: generatedCaptions
+          ? mergeAiTextOverlays(prev.textOverlays, generatedCaptions)
+          : prev.textOverlays,
+      }));
+
+      setAiState((s) => ({
+        ...s,
+        synthesizing: false,
+        beats: syncedBeats,
+        lastBeatTimings: beatTimings || null,
+      }));
+      const suffix = provider === "system" ? " (local voice — Gemini TTS quota reached)" : "";
+      toast.success(
+        aiState.autoCaptions
+          ? `Voiceover & synced Text captions added to timeline!${suffix}`
+          : `AI Voiceover added to Audio track!${suffix}`
+      );
+    } catch (err) {
+      setAiState((s) => ({ ...s, synthesizing: false }));
+      toast.error(err?.response?.data?.detail || errMsg(err));
+    }
+  }, [aiState.beats, aiState.voiceName, aiState.paceMode, aiState.autoCaptions, stopPlayback, commitEdl]);
+
+  const handleResyncAiCaptions = useCallback(() => {
+    if (!aiState.beats.length) return;
+    const generated = buildTextOverlaysFromBeats(aiState.beats, aiState.lastBeatTimings);
+    commitEdl((prev) => ({
+      ...prev,
+      textOverlays: mergeAiTextOverlays(prev.textOverlays, generated),
+    }));
+    toast.success(`Synced ${generated.length} caption overlays to Text track`);
+  }, [aiState.beats, aiState.lastBeatTimings, commitEdl]);
 
   return (
     <section
@@ -1224,6 +1424,19 @@ export default function VideoEditor({
                   setDraftBlurs(null);
                   commitEdl((prev) => ({ ...prev, blurRegions }));
                 }}
+                selectedEffectId={selectedEffectId}
+                onSelectEffect={setSelectedEffectId}
+                onUpdateEffectSegments={(effectSegments) => {
+                  draftEffectsRef.current = null;
+                  setDraftEffects(null);
+                  commitEdl((prev) => ({ ...prev, effectSegments }));
+                }}
+                aiState={aiState}
+                onUpdateAiState={(patch) => setAiState((s) => ({ ...s, ...patch }))}
+                onAnalyzeVideoForAi={handleAnalyzeVideoForAi}
+                onAiChatRefine={handleAiChatRefine}
+                onGenerateAiVoiceover={handleGenerateAiVoiceover}
+                onResyncAiCaptions={handleResyncAiCaptions}
                 onUpdateCursorHighlight={(cursorHighlight) =>
                   commitEdl((prev) => ({ ...prev, cursorHighlight }))
                 }
@@ -1272,6 +1485,25 @@ export default function VideoEditor({
               audio={activeEdl.audio}
               textOverlays={activeEdl.textOverlays}
               blurRegions={activeEdl.blurRegions}
+              effectSegments={activeEdl.effectSegments}
+              selectedEffectId={selectedEffectId}
+              onSelectEffect={setSelectedEffectId}
+              onChangeEffectSegments={(nextEffects) => {
+                if (isPlayingRef.current) stopPlayback();
+                draftEffectsRef.current = nextEffects;
+                setDraftEffects(nextEffects);
+              }}
+              onCommitEffectSegments={() => {
+                const next = draftEffectsRef.current;
+                if (!next) return;
+                draftEffectsRef.current = null;
+                setDraftEffects(null);
+                commitEdl((prev) => ({ ...prev, effectSegments: next }));
+              }}
+              onSelectEffectsTool={() => {
+                setActiveTool("effects");
+                setInspectorOpen(true);
+              }}
               hasAudio={mediaInfo.hasAudio}
               audioPeaks={mediaInfo.audioPeaks}
               onSelectAudioTool={() => {

@@ -18,7 +18,9 @@ import {
   Type,
   Volume2,
   VolumeX,
+  Wand2,
 } from "lucide-react";
+import { AI_VOICE_OPTIONS } from "../../editor/aiScript";
 import {
   MIN_SEGMENT_DURATION,
   SPEED_PRESETS,
@@ -35,6 +37,21 @@ import {
   trimSegment,
   updateSegmentAudio,
 } from "../../editor/edl";
+import {
+  EFFECT_PRESETS,
+  MIN_EFFECT_DURATION,
+  createEffectSegmentDefaults,
+  getEffectPreset,
+} from "../../editor/effectCatalog";
+import {
+  DEFAULT_TEXT_FONT,
+  FONT_CATALOG,
+  FONT_CATEGORIES,
+  FONT_WEIGHT_OPTIONS,
+  ensureFontLoaded,
+  getFontEntry,
+  resolveFontWeight,
+} from "../../editor/fontCatalog";
 import { probeAudioFile } from "../../editor/mediaProbe";
 import { Button } from "../ui";
 
@@ -76,6 +93,15 @@ export default function ToolPanels({
   selectedBlurId,
   onSelectBlur,
   onUpdateBlurRegions,
+  selectedEffectId,
+  onSelectEffect,
+  onUpdateEffectSegments,
+  aiState,
+  onUpdateAiState,
+  onAnalyzeVideoForAi,
+  onAiChatRefine,
+  onGenerateAiVoiceover,
+  onResyncAiCaptions,
   onUpdateCursorHighlight,
 }) {
   const layouts = getSegmentLayouts(edl.segments);
@@ -85,6 +111,9 @@ export default function ToolPanels({
   const [startInput, setStartInput] = useState("00:00.0");
   const [endInput, setEndInput] = useState("00:00.0");
   const [trimErr, setTrimErr] = useState("");
+  const [fontCategory, setFontCategory] = useState("All");
+  const [fontQuery, setFontQuery] = useState("");
+  const [aiChatInput, setAiChatInput] = useState("");
 
   useEffect(() => {
     if (!selectedSeg) return;
@@ -147,11 +176,11 @@ export default function ToolPanels({
         <div>
           <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-200">Trim Selection</h3>
           <p className="mt-1 text-xs text-slate-400">
-            Drag the timeline handles or enter exact timestamps for{" "}
+            Drag the yellow start or end handle inward on the timeline below to set{" "}
             <span className="font-semibold text-[#F5D66E]">
-              {layouts.length > 1 ? `Clip ${(selectedSeg?.index ?? 0) + 1}` : "the recording"}
+              {layouts.length > 1 ? `Clip ${(selectedSeg?.index ?? 0) + 1}` : "your new start & stop points"}
             </span>
-            .
+            , or fine-tune exact timestamps here.
           </p>
         </div>
 
@@ -993,6 +1022,7 @@ export default function ToolPanels({
         x: 0.5,
         y: 0.82,
         fontSize: 34,
+        ...DEFAULT_TEXT_FONT,
         color: "#ffffff",
         bgColor: "#0b1026",
         bgOpacity: 0.72,
@@ -1060,6 +1090,160 @@ export default function ToolPanels({
                     className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#F5D66E]"
                   />
                 </div>
+
+                {(() => {
+                  const activeFontFamily = current.fontFamily || DEFAULT_TEXT_FONT.fontFamily;
+                  const activeFontEntry = getFontEntry(activeFontFamily);
+                  const activeWeight = resolveFontWeight(activeFontFamily, current.fontWeight || DEFAULT_TEXT_FONT.fontWeight);
+                  const isItalic = (current.fontStyle || DEFAULT_TEXT_FONT.fontStyle) === "italic";
+                  const q = fontQuery.trim().toLowerCase();
+                  const filteredFonts = FONT_CATALOG.filter((f) => {
+                    const matchCat = fontCategory === "All" || f.category === fontCategory;
+                    const matchQuery = !q || f.name.toLowerCase().includes(q) || f.category.toLowerCase().includes(q);
+                    return matchCat && matchQuery;
+                  });
+                  const previewSample = (current.text || "").trim().split(/\r?\n/)[0]?.slice(0, 18) || "Sample Text";
+
+                  return (
+                    <div className="space-y-2 border-t border-[#2e2e2e] pt-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-300">Font</span>
+                        <span className="truncate font-mono text-[10px] text-[#F5D66E]">{activeFontEntry.name}</span>
+                      </div>
+
+                      <input
+                        type="search"
+                        value={fontQuery}
+                        onChange={(e) => setFontQuery(e.target.value)}
+                        placeholder="Search fonts..."
+                        aria-label="Search fonts"
+                        className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-1 text-[11px] text-white placeholder:text-slate-500 outline-none focus:border-[#F5D66E]"
+                      />
+
+                      <div className="flex flex-wrap gap-1" role="tablist" aria-label="Font categories">
+                        {FONT_CATEGORIES.map((cat) => {
+                          const active = fontCategory === cat;
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => setFontCategory(cat)}
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                                active
+                                  ? "bg-[#F5D66E] text-[#080808]"
+                                  : "bg-[#292929] text-slate-400 hover:text-white"
+                              }`}
+                            >
+                              {cat}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div
+                        role="listbox"
+                        aria-label="Font family list"
+                        className="max-h-44 space-y-1 overflow-y-auto pr-1 [scrollbar-width:thin] [scrollbar-color:#343434_transparent]"
+                      >
+                        {filteredFonts.length === 0 ? (
+                          <div className="rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-2 text-[11px] text-slate-400">
+                            No matching fonts.
+                          </div>
+                        ) : (
+                          filteredFonts.map((entry) => {
+                            const selected = entry.name === activeFontEntry.name;
+                            return (
+                              <button
+                                key={entry.name}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => {
+                                  const nextWeight = resolveFontWeight(entry.name, activeWeight);
+                                  const nextStyle = current.fontStyle || DEFAULT_TEXT_FONT.fontStyle;
+                                  ensureFontLoaded(entry.name, nextWeight, nextStyle);
+                                  patchCurrent({ fontFamily: entry.name, fontWeight: nextWeight });
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition ${
+                                  selected
+                                    ? "border-[#F5D66E] bg-[#F5D66E]/15 text-white"
+                                    : "border-[#343434] bg-[#292929] text-slate-200 hover:border-[#F5D66E]/40 hover:bg-[#2f2f2f]"
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div
+                                    style={{ fontFamily: entry.cssFamily }}
+                                    className="truncate text-[13px] leading-tight"
+                                  >
+                                    {entry.name}
+                                  </div>
+                                  <div
+                                    style={{ fontFamily: entry.cssFamily }}
+                                    className="truncate text-[10px] text-slate-400"
+                                  >
+                                    {previewSample}
+                                  </div>
+                                </div>
+                                <span className="shrink-0 rounded bg-[#18181b] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-400">
+                                  {entry.category}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <div className="grid flex-1 grid-cols-4 gap-1" role="group" aria-label="Font weight">
+                          {FONT_WEIGHT_OPTIONS.map((w) => {
+                            const supported = activeFontEntry.weights.includes(w.value);
+                            const selected = activeWeight === w.value;
+                            return (
+                              <button
+                                key={w.value}
+                                type="button"
+                                disabled={!supported}
+                                title={supported ? `${w.title} (${w.value})` : `${activeFontEntry.name} does not support ${w.value}`}
+                                aria-pressed={selected}
+                                onClick={() => {
+                                  ensureFontLoaded(activeFontEntry.name, w.value, current.fontStyle || "normal");
+                                  patchCurrent({ fontWeight: w.value });
+                                }}
+                                className={`rounded-lg border py-1 font-mono text-[10px] font-bold transition ${
+                                  selected
+                                    ? "border-[#F5D66E] bg-[#F5D66E] text-[#080808]"
+                                    : supported
+                                    ? "border-[#343434] bg-[#292929] text-slate-300 hover:border-[#F5D66E]/40 hover:text-white"
+                                    : "cursor-not-allowed border-[#2a2a2a] bg-[#1a1a1a] text-slate-600 opacity-45"
+                                }`}
+                              >
+                                {w.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Toggle italic"
+                          aria-pressed={isItalic}
+                          title={activeFontEntry.hasItalic ? "Italic" : "Italic (synthetic oblique)"}
+                          onClick={() => {
+                            const nextStyle = isItalic ? "normal" : "italic";
+                            ensureFontLoaded(activeFontEntry.name, activeWeight, nextStyle);
+                            patchCurrent({ fontStyle: nextStyle });
+                          }}
+                          className={`grid h-7 w-8 shrink-0 place-items-center rounded-lg border font-serif text-xs font-bold italic transition ${
+                            isItalic
+                              ? "border-[#F5D66E] bg-[#F5D66E] text-[#080808]"
+                              : "border-[#343434] bg-[#292929] text-slate-300 hover:border-[#F5D66E]/40 hover:text-white"
+                          }`}
+                        >
+                          I
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="grid grid-cols-3 gap-2">
                   <div>
@@ -1329,6 +1513,589 @@ export default function ToolPanels({
             )}
           </>
         )}
+      </div>
+    );
+  }
+
+  if (activeTool === "effects") {
+    const effects = edl.effectSegments || [];
+    const current = effects.find((fx) => fx.id === selectedEffectId) || effects[0];
+
+    const addEffect = (presetId = "crisp") => {
+      const start = Number(Math.max(0, Math.min(editedDuration - MIN_EFFECT_DURATION, editedTime)).toFixed(2));
+      const end = Number(Math.min(editedDuration, Math.max(start + MIN_EFFECT_DURATION, start + 4)).toFixed(2));
+      const item = {
+        id: nextId("fx"),
+        ...createEffectSegmentDefaults(presetId, start, end),
+      };
+      onUpdateEffectSegments?.([...effects, item]);
+      onSelectEffect?.(item.id);
+    };
+
+    const patchCurrent = (patch) => {
+      if (!current) return;
+      onUpdateEffectSegments?.(effects.map((fx) => (fx.id === current.id ? { ...fx, ...patch } : fx)));
+    };
+
+    const splitCurrentAtPlayhead = () => {
+      if (!current) return;
+      if (
+        editedTime <= current.startTime + MIN_EFFECT_DURATION ||
+        editedTime >= current.endTime - MIN_EFFECT_DURATION
+      ) {
+        return;
+      }
+      const cut = Number(editedTime.toFixed(2));
+      const left = { ...current, endTime: cut };
+      const right = { ...current, id: nextId("fx"), startTime: cut };
+      const idx = effects.findIndex((fx) => fx.id === current.id);
+      const next = [...effects];
+      next.splice(idx, 1, left, right);
+      onUpdateEffectSegments?.(next);
+      onSelectEffect?.(right.id);
+    };
+
+    const filterPresets = EFFECT_PRESETS.filter((p) => p.kind === "filter");
+    const effectPresets = EFFECT_PRESETS.filter((p) => p.kind === "effect");
+    const activePreset = current ? getEffectPreset(current.presetId) : null;
+    const canSplitEffect =
+      current &&
+      editedTime > current.startTime + MIN_EFFECT_DURATION &&
+      editedTime < current.endTime - MIN_EFFECT_DURATION;
+
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-1.5 text-sm font-extrabold uppercase tracking-wider text-slate-200">
+            <Sparkles size={14} /> Filters & Effects
+          </h3>
+          <button
+            type="button"
+            onClick={() => addEffect("crisp")}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#F5D66E] px-2.5 py-1 text-xs font-bold text-[#080808] hover:bg-[#e8c658]"
+          >
+            <Plus size={13} /> Add Effect
+          </button>
+        </div>
+
+        {effects.length === 0 ? (
+          <p className="rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs text-slate-400">
+            Add color filters or focus effects bound to a portion of the timeline. Drag blocks on the{" "}
+            <span className="font-semibold text-[#F5D66E]">Effects</span> lane to move or resize them.
+          </p>
+        ) : (
+          <>
+            <div className="flex flex-wrap gap-1.5">
+              {effects.map((fx, i) => {
+                const preset = getEffectPreset(fx.presetId);
+                return (
+                  <button
+                    key={fx.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectEffect?.(fx.id);
+                      onSeekEditedTime(fx.startTime);
+                    }}
+                    className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                      current?.id === fx.id
+                        ? "border-[#F5D66E] bg-[#F5D66E]/15 text-white"
+                        : "border-[#343434] bg-[#292929] text-slate-300"
+                    }`}
+                  >
+                    #{i + 1} {preset.shortName}
+                  </button>
+                );
+              })}
+            </div>
+
+            {current && (
+              <div className="space-y-3 rounded-xl border border-[#343434] bg-[#202020] p-3 text-xs">
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Filters</span>
+                    <span className="font-mono text-[10px] text-[#F5D66E]">{activePreset?.name}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {filterPresets.map((p) => {
+                      const active = current.presetId === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() =>
+                            patchCurrent({
+                              presetId: p.id,
+                              name: p.name,
+                              kind: p.kind,
+                              intensity: p.defaultIntensity ?? 0.7,
+                            })
+                          }
+                          title={p.description}
+                          className={`rounded-lg border px-2 py-1.5 text-left text-[11px] font-semibold transition ${
+                            active
+                              ? "border-[#F5D66E] bg-[#F5D66E]/15 text-[#F5D66E]"
+                              : "border-[#343434] bg-[#292929] text-slate-300 hover:border-[#F5D66E]/40 hover:text-white"
+                          }`}
+                        >
+                          {p.shortName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Effects</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {effectPresets.map((p) => {
+                      const active = current.presetId === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() =>
+                            patchCurrent({
+                              presetId: p.id,
+                              name: p.name,
+                              kind: p.kind,
+                              intensity: p.defaultIntensity ?? 0.7,
+                              zoomScale: p.defaultZoomScale ?? current.zoomScale ?? 1.35,
+                              focusX: p.defaultFocusX ?? current.focusX ?? 0.5,
+                              focusY: p.defaultFocusY ?? current.focusY ?? 0.5,
+                              softness: p.defaultSoftness ?? current.softness ?? 0.5,
+                            })
+                          }
+                          title={p.description}
+                          className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition ${
+                            active
+                              ? "border-[#F5D66E] bg-[#F5D66E]/15 text-[#F5D66E]"
+                              : "border-[#343434] bg-[#292929] text-slate-300 hover:border-[#F5D66E]/40 hover:text-white"
+                          }`}
+                        >
+                          {p.shortName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2 border-t border-[#2e2e2e] pt-2.5">
+                  <div>
+                    <div className="mb-1 flex justify-between text-[10px] text-slate-400">
+                      <span>Intensity</span>
+                      <span className="font-mono font-bold text-[#F5D66E]">
+                        {Math.round((current.intensity ?? 0.7) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      value={current.intensity ?? 0.7}
+                      onChange={(e) => patchCurrent({ intensity: Number(e.target.value) })}
+                      className="w-full accent-[#F5D66E]"
+                    />
+                  </div>
+
+                  {current.presetId === "zoom" && (
+                    <>
+                      <div>
+                        <div className="mb-1 flex justify-between text-[10px] text-slate-400">
+                          <span>Zoom scale</span>
+                          <span className="font-mono font-bold text-white">
+                            {Number(current.zoomScale ?? 1.35).toFixed(2)}x
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="1.1"
+                          max="2.0"
+                          step="0.05"
+                          value={current.zoomScale ?? 1.35}
+                          onChange={(e) => patchCurrent({ zoomScale: Number(e.target.value) })}
+                          className="w-full accent-[#F5D66E]"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <div className="mb-1 flex justify-between text-[10px] text-slate-400">
+                            <span>Focus X</span>
+                            <span className="font-mono">{Math.round((current.focusX ?? 0.5) * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0"
+                            max="1"
+                            step="0.02"
+                            value={current.focusX ?? 0.5}
+                            onChange={(e) => patchCurrent({ focusX: Number(e.target.value) })}
+                            className="w-full accent-[#F5D66E]"
+                          />
+                        </div>
+                        <div>
+                          <div className="mb-1 flex justify-between text-[10px] text-slate-400">
+                            <span>Focus Y</span>
+                            <span className="font-mono">{Math.round((current.focusY ?? 0.5) * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0"
+                            max="1"
+                            step="0.02"
+                            value={current.focusY ?? 0.5}
+                            onChange={(e) => patchCurrent({ focusY: Number(e.target.value) })}
+                            className="w-full accent-[#F5D66E]"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {(current.presetId === "vignette" || current.presetId === "bloom") && (
+                    <div>
+                      <div className="mb-1 flex justify-between text-[10px] text-slate-400">
+                        <span>Softness</span>
+                        <span className="font-mono text-white">{Math.round((current.softness ?? 0.5) * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.1"
+                        max="1"
+                        step="0.05"
+                        value={current.softness ?? 0.5}
+                        onChange={(e) => patchCurrent({ softness: Number(e.target.value) })}
+                        className="w-full accent-[#F5D66E]"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const p = getEffectPreset(current.presetId);
+                        patchCurrent({
+                          intensity: p.defaultIntensity ?? 0.7,
+                          zoomScale: p.defaultZoomScale ?? 1.35,
+                          focusX: p.defaultFocusX ?? 0.5,
+                          focusY: p.defaultFocusY ?? 0.5,
+                          softness: p.defaultSoftness ?? 0.5,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#343434] bg-[#292929] px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
+                    >
+                      <RotateCcw size={10} /> Reset
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 border-t border-[#2e2e2e] pt-2.5">
+                  <div>
+                    <label className="mb-1 block text-[10px] text-slate-400">Start (s)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      max={Math.max(0, current.endTime - MIN_EFFECT_DURATION)}
+                      value={current.startTime}
+                      onChange={(e) => {
+                        const v = Math.max(0, Math.min(current.endTime - MIN_EFFECT_DURATION, Number(e.target.value) || 0));
+                        patchCurrent({ startTime: Number(v.toFixed(2)) });
+                      }}
+                      className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2 py-1 font-mono text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] text-slate-400">End (s)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={current.startTime + MIN_EFFECT_DURATION}
+                      max={editedDuration}
+                      value={current.endTime}
+                      onChange={(e) => {
+                        const v = Math.min(
+                          editedDuration,
+                          Math.max(current.startTime + MIN_EFFECT_DURATION, Number(e.target.value) || MIN_EFFECT_DURATION)
+                        );
+                        patchCurrent({ endTime: Number(v.toFixed(2)) });
+                      }}
+                      className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2 py-1 font-mono text-xs text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!selectedSeg) return;
+                      patchCurrent({
+                        startTime: Number(selectedSeg.editedStart.toFixed(2)),
+                        endTime: Number(selectedSeg.editedEnd.toFixed(2)),
+                      });
+                    }}
+                    className="rounded-lg border border-[#343434] bg-[#292929] px-2 py-1 text-[10px] font-semibold text-slate-300 hover:border-[#F5D66E]/40 hover:text-white"
+                  >
+                    Use current trim range
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canSplitEffect}
+                    onClick={splitCurrentAtPlayhead}
+                    className="rounded-lg border border-[#343434] bg-[#292929] px-2 py-1 text-[10px] font-semibold text-slate-300 hover:border-[#F5D66E]/40 hover:text-white disabled:opacity-40"
+                  >
+                    Split at playhead
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const remaining = effects.filter((fx) => fx.id !== current.id);
+                    onUpdateEffectSegments?.(remaining);
+                    onSelectEffect?.(remaining[0]?.id || null);
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 py-1.5 text-[11px] font-bold text-rose-200 hover:bg-rose-500/20"
+                >
+                  <Trash2 size={12} /> Remove Effect
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    );
+  }
+
+  if (activeTool === "ai" && aiState) {
+    const beats = aiState.beats || [];
+    const updateBeat = (id, patch) => {
+      onUpdateAiState?.({
+        beats: beats.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+      });
+    };
+    const addBeat = () => {
+      const start = Number(Math.max(0, Math.min(editedDuration - 0.5, editedTime)).toFixed(2));
+      const end = Number(Math.min(editedDuration, start + 3).toFixed(2));
+      onUpdateAiState?.({
+        beats: [
+          ...beats,
+          { id: nextId("beat"), startTime: start, endTime: Math.max(start + 0.3, end), narration: "New voiceover line.", caption: "" },
+        ],
+      });
+    };
+    const removeBeat = (id) => {
+      onUpdateAiState?.({ beats: beats.filter((b) => b.id !== id) });
+    };
+    const submitChat = (e) => {
+      e.preventDefault();
+      if (!aiChatInput.trim() || aiState.chatting) return;
+      const msg = aiChatInput.trim();
+      setAiChatInput("");
+      onAiChatRefine?.(msg);
+    };
+
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-1.5 text-sm font-extrabold uppercase tracking-wider text-slate-200">
+            <Wand2 size={14} className="text-[#F5D66E]" /> AI Script & Voice
+          </h3>
+          <button
+            type="button"
+            disabled={aiState.analyzing}
+            onClick={onAnalyzeVideoForAi}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#F5D66E] px-2.5 py-1 text-[11px] font-bold text-[#080808] hover:bg-[#e8c658] disabled:opacity-50"
+          >
+            <Sparkles size={12} /> {aiState.analyzing ? "Analyzing..." : beats.length ? "Re-analyze" : "Analyze Video"}
+          </button>
+        </div>
+
+        <div className="rounded-xl border border-[#343434] bg-[#202020] p-2.5 text-xs space-y-2">
+          <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Tone / Style
+          </label>
+          <input
+            type="text"
+            value={aiState.tone}
+            onChange={(e) => onUpdateAiState?.({ tone: e.target.value })}
+            placeholder="e.g. concise product demo"
+            className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#F5D66E]"
+          />
+          {aiState.summary && (
+            <p className="rounded-lg bg-[#171717] p-2 text-[11px] text-slate-300">{aiState.summary}</p>
+          )}
+        </div>
+
+        <div className="space-y-2 rounded-xl border border-[#343434] bg-[#202020] p-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+              Script Beats ({beats.length})
+            </span>
+            <button
+              type="button"
+              onClick={addBeat}
+              className="inline-flex items-center gap-1 rounded-md border border-[#343434] bg-[#292929] px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-[#F5D66E]/40"
+            >
+              <Plus size={10} /> Beat
+            </button>
+          </div>
+          {beats.length === 0 ? (
+            <p className="text-[11px] text-slate-400">
+              Click <span className="font-semibold text-[#F5D66E]">Analyze Video</span> to generate a timestamped script from your frames.
+            </p>
+          ) : (
+            <div className="max-h-48 space-y-2 overflow-y-auto pr-1 [scrollbar-width:thin] [scrollbar-color:#343434_transparent]">
+              {beats.map((b, idx) => (
+                <div key={b.id} className="space-y-1.5 rounded-lg border border-[#343434] bg-[#292929] p-2">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onSeekEditedTime(b.startTime)}
+                      className="text-[10px] font-bold text-[#F5D66E] hover:underline"
+                    >
+                      Beat #{idx + 1}
+                    </button>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        max={Math.max(0, b.endTime - 0.1)}
+                        value={b.startTime}
+                        onChange={(e) => updateBeat(b.id, { startTime: Math.max(0, Number(e.target.value) || 0) })}
+                        className="w-12 rounded border border-[#343434] bg-[#171717] px-1 py-0.5 font-mono text-[10px] text-white"
+                        aria-label={`Beat ${idx + 1} start`}
+                      />
+                      <span className="text-[10px] text-slate-500">–</span>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={b.startTime + 0.1}
+                        max={editedDuration}
+                        value={b.endTime}
+                        onChange={(e) => updateBeat(b.id, { endTime: Math.min(editedDuration, Number(e.target.value) || b.startTime + 0.5) })}
+                        className="w-12 rounded border border-[#343434] bg-[#171717] px-1 py-0.5 font-mono text-[10px] text-white"
+                        aria-label={`Beat ${idx + 1} end`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeBeat(b.id)}
+                        className="text-slate-400 hover:text-rose-300"
+                        title="Remove beat"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={b.narration}
+                    onChange={(e) => updateBeat(b.id, { narration: e.target.value })}
+                    className="w-full rounded border border-[#343434] bg-[#171717] px-2 py-1 text-[11px] text-white outline-none focus:border-[#F5D66E]"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <form onSubmit={submitChat} className="space-y-2 rounded-xl border border-[#343434] bg-[#202020] p-2.5 text-xs">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300">Refine with AI Chat</div>
+          {aiState.messages?.length > 0 && (
+            <div className="max-h-28 space-y-1.5 overflow-y-auto pr-1 text-[11px]">
+              {aiState.messages.slice(-6).map((m, i) => (
+                <div
+                  key={i}
+                  className={`rounded-lg px-2 py-1 ${
+                    m.role === "user"
+                      ? "bg-[#F5D66E]/15 text-[#F5D66E]"
+                      : "bg-[#171717] text-slate-300"
+                  }`}
+                >
+                  <span className="font-bold">{m.role === "user" ? "You: " : "AI: "}</span>
+                  {m.content}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex gap-1.5">
+            <input
+              type="text"
+              value={aiChatInput}
+              onChange={(e) => setAiChatInput(e.target.value)}
+              placeholder="e.g. Make intro punchier..."
+              className="min-w-0 flex-1 rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-[#F5D66E]"
+            />
+            <button
+              type="submit"
+              disabled={aiState.chatting || !aiChatInput.trim()}
+              className="rounded-lg bg-[#292929] border border-[#343434] px-2.5 py-1 text-[11px] font-semibold text-white hover:border-[#F5D66E] disabled:opacity-40"
+            >
+              {aiState.chatting ? "..." : "Send"}
+            </button>
+          </div>
+        </form>
+
+        <div className="space-y-2.5 rounded-xl border border-[#343434] bg-[#202020] p-2.5 text-xs">
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-[10px] text-slate-400">Voice</label>
+              <select
+                value={aiState.voiceName}
+                onChange={(e) => onUpdateAiState?.({ voiceName: e.target.value })}
+                className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2 py-1.5 text-[11px] text-white outline-none focus:border-[#F5D66E]"
+              >
+                {AI_VOICE_OPTIONS.map((v) => (
+                  <option key={v.id} value={v.id}>{v.label}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[10px] text-slate-400">Timing sync</label>
+              <select
+                value={aiState.paceMode}
+                onChange={(e) => onUpdateAiState?.({ paceMode: e.target.value })}
+                className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2 py-1.5 text-[11px] text-white outline-none focus:border-[#F5D66E]"
+              >
+                <option value="fit">Fit beat windows</option>
+                <option value="extend">Shift following beats</option>
+              </select>
+            </div>
+          </div>
+
+          <label className="flex cursor-pointer items-center justify-between text-[11px] text-slate-200">
+            <span>Auto-generate captions on Text track</span>
+            <input
+              type="checkbox"
+              checked={Boolean(aiState.autoCaptions)}
+              onChange={(e) => onUpdateAiState?.({ autoCaptions: e.target.checked })}
+              className="accent-[#F5D66E]"
+            />
+          </label>
+
+          <div className="flex gap-1.5">
+            <Button
+              type="button"
+              onClick={onGenerateAiVoiceover}
+              disabled={aiState.synthesizing || beats.length === 0}
+              className="flex-1 !py-2 text-xs"
+            >
+              <Volume2 size={13} /> {aiState.synthesizing ? "Generating..." : "Generate Voiceover"}
+            </Button>
+            <button
+              type="button"
+              onClick={onResyncAiCaptions}
+              disabled={beats.length === 0}
+              title="Re-sync script captions onto Text track"
+              className="rounded-xl border border-[#343434] bg-[#292929] px-2.5 py-2 text-[11px] font-semibold text-slate-200 hover:border-[#F5D66E]/40 disabled:opacity-40"
+            >
+              Re-sync
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

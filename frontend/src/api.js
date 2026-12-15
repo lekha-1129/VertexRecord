@@ -22,7 +22,7 @@ api.interceptors.response.use(
 
 export const errMsg = (e) => {
   if (!e.response) return "Cannot reach the server. Check your connection and try again.";
-  const d = e.response.data?.detail;
+  const d = e.response.data?.detail || e.response.data?.error?.message;
   if (typeof d === "string") return d;
   if (Array.isArray(d)) return d.map((x) => x.msg.replace("Value error, ", "")).join(". ");
   return "Something went wrong. Please try again.";

@@ -87,6 +87,8 @@ export function createComposedStream({
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
 
   const probeCanvas = document.createElement("canvas");
   const probeW = 160;
@@ -243,6 +245,10 @@ export function createComposedStream({
   }).catch(() => {});
 
   const composedVideoStream = canvas.captureStream(fps);
+  const composedTrack = composedVideoStream.getVideoTracks()[0];
+  if (composedTrack && "contentHint" in composedTrack) {
+    composedTrack.contentHint = "detail";
+  }
   const outputStream = new MediaStream([
     ...composedVideoStream.getVideoTracks(),
     ...screenStream.getAudioTracks(),

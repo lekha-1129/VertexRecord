@@ -45,6 +45,7 @@ export function createInitialEdl(mediaInfo = {}) {
     },
     textOverlays: [],
     blurRegions: [],
+    effectSegments: [],
     cursorHighlight: {
       enabled: false,
       radius: 24,

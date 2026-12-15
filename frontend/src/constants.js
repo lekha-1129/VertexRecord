@@ -1,12 +1,12 @@
-// bitrate in bits per second, tuned per resolution at 30 fps
+// bitrate in bits per second, tuned for crisp screen text & UI clarity at 30 fps
 export const QUALITIES = [
-  { id: "144p", label: "144p", w: 256, h: 144, bitrate: 150_000, tag: "Tiny file" },
-  { id: "240p", label: "240p", w: 426, h: 240, bitrate: 400_000, tag: "Very low" },
-  { id: "480p", label: "480p", w: 854, h: 480, bitrate: 1_000_000, tag: "Standard" },
-  { id: "720p", label: "720p", w: 1280, h: 720, bitrate: 2_500_000, tag: "HD" },
-  { id: "1080p", label: "1080p", w: 1920, h: 1080, bitrate: 5_000_000, tag: "Full HD" },
-  { id: "2k", label: "2K", w: 2560, h: 1440, bitrate: 10_000_000, tag: "QHD" },
-  { id: "4k", label: "4K", w: 3840, h: 2160, bitrate: 20_000_000, tag: "Ultra HD" },
+  { id: "144p", label: "144p", w: 256, h: 144, bitrate: 250_000, tag: "Tiny file" },
+  { id: "240p", label: "240p", w: 426, h: 240, bitrate: 650_000, tag: "Very low" },
+  { id: "480p", label: "480p", w: 854, h: 480, bitrate: 1_800_000, tag: "Standard" },
+  { id: "720p", label: "720p", w: 1280, h: 720, bitrate: 4_500_000, tag: "HD" },
+  { id: "1080p", label: "1080p", w: 1920, h: 1080, bitrate: 8_000_000, tag: "Full HD" },
+  { id: "2k", label: "2K", w: 2560, h: 1440, bitrate: 16_000_000, tag: "QHD" },
+  { id: "4k", label: "4K", w: 3840, h: 2160, bitrate: 32_000_000, tag: "Ultra HD" },
 ];
 
 // Recording frame rate options. 30 FPS is the default and the only rate the

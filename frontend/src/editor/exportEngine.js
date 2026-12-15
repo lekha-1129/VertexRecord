@@ -1,6 +1,7 @@
 import { Muxer as Mp4Muxer, ArrayBufferTarget as Mp4ArrayBufferTarget } from "mp4-muxer";
 import { Muxer as WebmMuxer, ArrayBufferTarget as WebmArrayBufferTarget } from "webm-muxer";
 import { editedTimeToSource, getEditedDuration, getSegmentLayouts } from "./edl";
+import { ensureFontLoaded } from "./fontCatalog";
 import { getCroppedSourceRect, renderCompositeFrame } from "./renderFrame";
 import { probeExportCapabilities, seekVideo } from "./mediaProbe";
 
@@ -367,6 +368,12 @@ async function exportWithWebCodecs({
 
     const srcWidth = video.videoWidth || mediaInfo.width;
     const srcHeight = video.videoHeight || mediaInfo.height;
+    if (typeof document !== "undefined") {
+      await Promise.all(
+        (edl?.textOverlays || []).map((t) => ensureFontLoaded(t.fontFamily, t.fontWeight, t.fontStyle))
+      );
+      if (document.fonts?.ready) await document.fonts.ready.catch(() => {});
+    }
     const frameDurationUs = Math.round(1_000_000 / exportFps);
     const keyFrameInterval = exportFps * 2;
 
@@ -542,6 +549,13 @@ async function exportWithMediaRecorder({
       const ratio = totalDuration / (fadeIn + fadeOut);
       fadeIn *= ratio;
       fadeOut *= ratio;
+    }
+
+    if (typeof document !== "undefined") {
+      await Promise.all(
+        (edl?.textOverlays || []).map((t) => ensureFontLoaded(t.fontFamily, t.fontWeight, t.fontStyle))
+      );
+      if (document.fonts?.ready) await document.fonts.ready.catch(() => {});
     }
 
     rec.start(250);

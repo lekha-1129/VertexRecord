@@ -6,7 +6,7 @@ from .config import settings
 from .core.exceptions import register_exception_handlers
 from .database import Base, engine
 from .middleware.auth import verify_supabase_or_local_jwt
-from .routes import auth, recordings
+from .routes import ai, auth, recordings
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
@@ -16,7 +16,10 @@ logging.basicConfig(
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    Base.metadata.create_all(engine)
+    try:
+        Base.metadata.create_all(engine)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Database initialization skipped (%s)", exc)
     yield
 
 
@@ -31,6 +34,7 @@ app.add_middleware(
 )
 app.include_router(auth.router)
 app.include_router(recordings.router)
+app.include_router(ai.router)
 
 
 @app.get("/health")

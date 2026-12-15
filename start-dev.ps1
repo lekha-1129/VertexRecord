@@ -15,7 +15,9 @@ Write-Host "==> Checking frontend dependencies..." -ForegroundColor Cyan
 if (-not (Test-Path "$Root\frontend\node_modules")) {
     Push-Location "$Root\frontend"
     npm install
+    $NpmExit = $LASTEXITCODE
     Pop-Location
+    if ($NpmExit -ne 0) { throw "npm install failed with exit code $NpmExit" }
 }
 
 Write-Host "==> Checking backend Python environment..." -ForegroundColor Cyan
@@ -32,7 +34,9 @@ if ($NeedVenv) {
     Write-Host "Creating fresh backend\.venv..."
     if (Test-Path "$Root\backend\.venv") { Remove-Item -Recurse -Force "$Root\backend\.venv" }
     python -m venv "$Root\backend\.venv"
+    if ($LASTEXITCODE -ne 0) { throw "Failed to create backend\.venv" }
     & "$Root\backend\.venv\Scripts\python.exe" -m pip install -r "$Root\backend\requirements.txt"
+    if ($LASTEXITCODE -ne 0) { throw "pip install failed with exit code $LASTEXITCODE" }
 }
 
 Write-Host "==> Starting FastAPI backend on http://127.0.0.1:8000 ..." -ForegroundColor Green

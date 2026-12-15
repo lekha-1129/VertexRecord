@@ -1,5 +1,117 @@
 import { api } from "../api";
-import { supabase } from "../supabase";
+import { supabase, supabaseAnonKey, supabaseUrl } from "../supabase";
+
+const TUS_CHUNK_SIZE = 6 * 1024 * 1024; // 6 MB chunks (Supabase Storage TUS recommended)
+const TUS_THRESHOLD_BYTES = 6 * 1024 * 1024;
+
+function encodeBase64(str) {
+  return btoa(unescape(encodeURIComponent(str)));
+}
+
+function formatUploadSizeError(err, sizeBytes) {
+  const msg = String(err?.message || err || "");
+  const isTooLarge =
+    err?.status === 413 ||
+    err?.statusCode === "413" ||
+    /payload too large|maximum allowed size|exceeded.*size|entity too large|413/i.test(msg);
+  if (isTooLarge) {
+    const mb = (sizeBytes / (1024 * 1024)).toFixed(1);
+    return new Error(
+      `Recording (${mb} MB) exceeds your cloud bucket's max file size limit. Download it locally or trim/export at a smaller quality.`
+    );
+  }
+  return err instanceof Error ? err : new Error(msg || "Upload failed");
+}
+
+async function uploadToSupabaseResumable({
+  bucket,
+  storagePath,
+  blob,
+  mimeType,
+  accessToken,
+  onProgress,
+}) {
+  const baseUrl = supabaseUrl.replace(/\/+$/, "");
+  const endpoint = `${baseUrl}/storage/v1/upload/resumable`;
+  const metadata = [
+    `bucketName ${encodeBase64(bucket)}`,
+    `objectName ${encodeBase64(storagePath)}`,
+    `contentType ${encodeBase64(mimeType)}`,
+    `cacheControl ${encodeBase64("3600")}`,
+  ].join(",");
+
+  const createRes = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      apikey: supabaseAnonKey,
+      "Tus-Resumable": "1.0.0",
+      "Upload-Length": String(blob.size),
+      "Upload-Metadata": metadata,
+      "x-upsert": "false",
+    },
+  });
+
+  if (!createRes.ok) {
+    const errText = await createRes.text().catch(() => "");
+    const err = new Error(errText || `Upload init failed (${createRes.status})`);
+    err.status = createRes.status;
+    throw formatUploadSizeError(err, blob.size);
+  }
+
+  const location = createRes.headers.get("Location");
+  if (!location) {
+    throw new Error("Storage server did not return an upload Location");
+  }
+  const uploadUrl = location.startsWith("http")
+    ? location
+    : new URL(location, `${baseUrl}/storage/v1/`).toString();
+
+  let offset = 0;
+  while (offset < blob.size) {
+    const end = Math.min(offset + TUS_CHUNK_SIZE, blob.size);
+    const chunk = blob.slice(offset, end);
+
+    let patchRes = null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        patchRes = await fetch(uploadUrl, {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            apikey: supabaseAnonKey,
+            "Tus-Resumable": "1.0.0",
+            "Upload-Offset": String(offset),
+            "Content-Type": "application/offset+octet-stream",
+          },
+          body: chunk,
+        });
+        if (patchRes.ok) break;
+        if (patchRes.status >= 400 && patchRes.status < 500 && patchRes.status !== 408 && patchRes.status !== 429) {
+          break;
+        }
+      } catch (networkErr) {
+        lastErr = networkErr;
+      }
+      await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt)));
+    }
+
+    if (!patchRes) {
+      throw lastErr || new Error("Network error while uploading recording chunk");
+    }
+    if (!patchRes.ok) {
+      const errText = await patchRes.text().catch(() => "");
+      const err = new Error(errText || `Chunk upload failed (${patchRes.status})`);
+      err.status = patchRes.status;
+      throw formatUploadSizeError(err, blob.size);
+    }
+
+    const serverOffset = Number(patchRes.headers.get("Upload-Offset"));
+    offset = Number.isFinite(serverOffset) && serverOffset > offset ? serverOffset : end;
+    onProgress?.(Math.min(78, 15 + Math.round((offset / blob.size) * 63)));
+  }
+}
 
 export function inferQualityLabel(width, height, fallback = "720p") {
   const h = Number(height) || 0;
@@ -48,11 +160,26 @@ export async function saveRecordingToCloud({
     const fileName = `recording_${Date.now()}.${resolvedFormat}`;
     const storagePath = `${user.id}/${fileName}`;
 
-    onProgress?.(20);
-    const { error: uploadErr } = await supabase.storage
-      .from("recordings")
-      .upload(storagePath, blob, { contentType: mimeType, upsert: false });
-    if (uploadErr) throw uploadErr;
+    onProgress?.(15);
+    if (blob.size >= TUS_THRESHOLD_BYTES && supabaseUrl && supabaseAnonKey) {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Please log in again");
+      await uploadToSupabaseResumable({
+        bucket: "recordings",
+        storagePath,
+        blob,
+        mimeType,
+        accessToken: session.access_token,
+        onProgress,
+      });
+    } else {
+      const { error: uploadErr } = await supabase.storage
+        .from("recordings")
+        .upload(storagePath, blob, { contentType: mimeType, upsert: false });
+      if (uploadErr) throw formatUploadSizeError(uploadErr, blob.size);
+    }
 
     onProgress?.(80);
     const { error: dbErr } = await supabase.from("recordings").insert({

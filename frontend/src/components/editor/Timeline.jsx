@@ -19,6 +19,7 @@ import {
   getSegmentLayouts,
   normalizeSegmentSpeed,
 } from "../../editor/edl";
+import { MIN_EFFECT_DURATION, getEffectPreset } from "../../editor/effectCatalog";
 
 const TRACK_ROW_CLASS = "relative h-7 overflow-hidden border-t border-[#292929] bg-[#111]";
 
@@ -39,6 +40,12 @@ export default function Timeline({
   audio = { muted: false },
   textOverlays = [],
   blurRegions = [],
+  effectSegments = [],
+  selectedEffectId = null,
+  onSelectEffect,
+  onChangeEffectSegments,
+  onCommitEffectSegments,
+  onSelectEffectsTool,
   hasAudio = true,
   audioPeaks = [],
   onSelectAudioTool,
@@ -108,6 +115,8 @@ export default function Timeline({
       } else if (dragState.type === "trim-end" && singleSeg) {
         const nextEnd = Number(Math.min(originalDuration, Math.max(singleSeg.sourceStart + MIN_SEGMENT_DURATION, t)).toFixed(3));
         onChangeSegments([{ ...singleSeg, sourceEnd: nextEnd }]);
+        const newEditedDur = Math.max(0, (nextEnd - singleSeg.sourceStart) / singleSpeed);
+        onSeekEditedTime(Math.max(0, newEditedDur - 0.02));
       } else if (dragState.type === "trim-clip-start") {
         const delta = (e.clientX - dragState.initialClientX) / dragState.pxPerSec;
         const nextStart = Number(
@@ -123,7 +132,72 @@ export default function Timeline({
         const nextSegs = segments.map((s) => (s.id === dragState.segmentId ? { ...s, sourceEnd: nextEnd } : s));
         onChangeSegments(nextSegs);
         const nextLayout = getSegmentLayouts(nextSegs).find((s) => s.id === dragState.segmentId);
-        if (nextLayout) onSeekEditedTime(Math.max(nextLayout.editedStart, nextLayout.editedEnd - 0.05));
+        if (nextLayout) onSeekEditedTime(Math.max(nextLayout.editedStart, nextLayout.editedEnd - 0.02));
+      } else if (dragState.type === "effect-move") {
+        const delta = (e.clientX - dragState.initialClientX) / dragState.pxPerEditedSec;
+        const dur = dragState.initialEnd - dragState.initialStart;
+        let nextStart = Math.max(0, Math.min(editedDuration - dur, dragState.initialStart + delta));
+        let snapped = null;
+        if (!e.altKey) {
+          for (const target of dragState.snapTargets) {
+            if (Math.abs(nextStart - target) <= dragState.snapThreshold) {
+              nextStart = target;
+              snapped = target;
+              break;
+            }
+            if (Math.abs(nextStart + dur - target) <= dragState.snapThreshold) {
+              nextStart = Math.max(0, target - dur);
+              snapped = target;
+              break;
+            }
+          }
+        }
+        nextStart = Number(Math.max(0, Math.min(editedDuration - dur, nextStart)).toFixed(2));
+        const nextEnd = Number((nextStart + dur).toFixed(2));
+        setDragState((prev) => (prev ? { ...prev, snapTime: snapped } : prev));
+        onChangeEffectSegments?.(
+          effectSegments.map((fx) => (fx.id === dragState.effectId ? { ...fx, startTime: nextStart, endTime: nextEnd } : fx))
+        );
+      } else if (dragState.type === "effect-resize-start") {
+        const delta = (e.clientX - dragState.initialClientX) / dragState.pxPerEditedSec;
+        const maxStart = dragState.initialEnd - MIN_EFFECT_DURATION;
+        let nextStart = Math.max(0, Math.min(maxStart, dragState.initialStart + delta));
+        let snapped = null;
+        if (!e.altKey) {
+          for (const target of dragState.snapTargets) {
+            if (target <= maxStart && Math.abs(nextStart - target) <= dragState.snapThreshold) {
+              nextStart = target;
+              snapped = target;
+              break;
+            }
+          }
+        }
+        nextStart = Number(Math.max(0, Math.min(maxStart, nextStart)).toFixed(2));
+        setDragState((prev) => (prev ? { ...prev, snapTime: snapped } : prev));
+        onChangeEffectSegments?.(
+          effectSegments.map((fx) => (fx.id === dragState.effectId ? { ...fx, startTime: nextStart } : fx))
+        );
+        onSeekEditedTime(nextStart);
+      } else if (dragState.type === "effect-resize-end") {
+        const delta = (e.clientX - dragState.initialClientX) / dragState.pxPerEditedSec;
+        const minEnd = dragState.initialStart + MIN_EFFECT_DURATION;
+        let nextEnd = Math.min(editedDuration, Math.max(minEnd, dragState.initialEnd + delta));
+        let snapped = null;
+        if (!e.altKey) {
+          for (const target of dragState.snapTargets) {
+            if (target >= minEnd && Math.abs(nextEnd - target) <= dragState.snapThreshold) {
+              nextEnd = target;
+              snapped = target;
+              break;
+            }
+          }
+        }
+        nextEnd = Number(Math.min(editedDuration, Math.max(minEnd, nextEnd)).toFixed(2));
+        setDragState((prev) => (prev ? { ...prev, snapTime: snapped } : prev));
+        onChangeEffectSegments?.(
+          effectSegments.map((fx) => (fx.id === dragState.effectId ? { ...fx, endTime: nextEnd } : fx))
+        );
+        onSeekEditedTime(Math.max(dragState.initialStart, nextEnd - 0.02));
       }
     };
     const onUp = () => {
@@ -134,6 +208,12 @@ export default function Timeline({
         dragState.type === "trim-clip-end"
       ) {
         onCommitSegments?.();
+      } else if (
+        dragState.type === "effect-move" ||
+        dragState.type === "effect-resize-start" ||
+        dragState.type === "effect-resize-end"
+      ) {
+        onCommitEffectSegments?.();
       }
       setDragState(null);
     };
@@ -145,7 +225,7 @@ export default function Timeline({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
     };
-  }, [dragState, clientXToDisplayTime, handleDisplaySeek, segments, singleSeg, originalDuration, onChangeSegments, onCommitSegments, onSeekEditedTime]);
+  }, [dragState, clientXToDisplayTime, handleDisplaySeek, segments, singleSeg, singleSpeed, originalDuration, editedDuration, effectSegments, onChangeSegments, onCommitSegments, onChangeEffectSegments, onCommitEffectSegments, onSeekEditedTime]);
 
   const startPct = isSingle && singleSeg ? timeToPct(singleSeg.sourceStart) : 0;
   const endPct = isSingle && singleSeg ? timeToPct(singleSeg.sourceEnd) : 100;
@@ -171,6 +251,30 @@ export default function Timeline({
       initialEditedStart: seg.editedStart,
     });
   };
+  const startEffectDrag = (event, fx, mode) => {
+    event.stopPropagation();
+    onSelectEffect?.(fx.id);
+    onSelectEffectsTool?.();
+    const rect = trackRef.current?.getBoundingClientRect();
+    const pxPerEditedSec = Math.max(1, ((rect?.width || 1) / displayDuration) * (isSingle ? singleSpeed : 1));
+    const snapTargets = [0, editedDuration, editedTime];
+    for (const other of effectSegments) {
+      if (other.id !== fx.id) {
+        snapTargets.push(other.startTime, other.endTime);
+      }
+    }
+    setDragState({
+      type: mode,
+      effectId: fx.id,
+      initialClientX: event.clientX,
+      pxPerEditedSec,
+      initialStart: fx.startTime,
+      initialEnd: fx.endTime,
+      snapTargets,
+      snapThreshold: Math.min(0.25, 8 / pxPerEditedSec),
+      snapTime: null,
+    });
+  };
 
   return (
     <div className="flex flex-col gap-1.5 border-t border-[#343434] bg-[#151515] px-3 py-1.5 select-none">
@@ -188,7 +292,7 @@ export default function Timeline({
           </button>
           <span className="hidden text-[11px] text-[#777] md:inline">
             {isSingle
-              ? `${formatTimestamp(singleSeg.sourceStart)} → ${formatTimestamp(singleSeg.sourceEnd)}`
+              ? `In ${formatTimestamp(singleSeg.sourceStart)} → Out ${formatTimestamp(singleSeg.sourceEnd)} · Drag yellow handles to trim`
               : `${segments.length} clips · ${formatTimestamp(editedDuration)}`}
           </span>
         </div>
@@ -269,14 +373,30 @@ export default function Timeline({
                     </span>
                   </div>
                   <button type="button" data-handle="trim-start" aria-label="Trim start handle"
+                    title="Drag inward to set new start point"
                     onPointerDown={(e) => { e.stopPropagation(); setDragState({ type: "trim-start" }); }} style={{ left: `${startPct}%` }}
-                    className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-l bg-[#F5D66E] shadow-lg hover:bg-[#ffe493]">
-                    <span className="h-6 w-0.5 rounded-full bg-[#080808]" />
+                    className="group absolute inset-y-0 z-20 flex w-4 -translate-x-1/2 touch-none cursor-ew-resize items-center justify-center rounded-l bg-[#F5D66E] shadow-lg transition hover:bg-[#ffe493]">
+                    <span className="pointer-events-none flex flex-col gap-0.5">
+                      <span className="h-5 w-0.5 rounded-full bg-[#080808]" />
+                    </span>
+                    {dragState?.type === "trim-start" && (
+                      <span className="pointer-events-none absolute left-5 top-1 whitespace-nowrap rounded bg-[#F5D66E] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#080808] shadow">
+                        Start {formatTimestamp(singleSeg.sourceStart)}
+                      </span>
+                    )}
                   </button>
                   <button type="button" data-handle="trim-end" aria-label="Trim end handle"
+                    title="Drag inward to set new stop point"
                     onPointerDown={(e) => { e.stopPropagation(); setDragState({ type: "trim-end" }); }} style={{ left: `${endPct}%` }}
-                    className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-r bg-[#F5D66E] shadow-lg hover:bg-[#ffe493]">
-                    <span className="h-6 w-0.5 rounded-full bg-[#080808]" />
+                    className="group absolute inset-y-0 z-20 flex w-4 -translate-x-1/2 touch-none cursor-ew-resize items-center justify-center rounded-r bg-[#F5D66E] shadow-lg transition hover:bg-[#ffe493]">
+                    <span className="pointer-events-none flex flex-col gap-0.5">
+                      <span className="h-5 w-0.5 rounded-full bg-[#080808]" />
+                    </span>
+                    {dragState?.type === "trim-end" && (
+                      <span className="pointer-events-none absolute right-5 top-1 whitespace-nowrap rounded bg-[#F5D66E] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#080808] shadow">
+                        End {formatTimestamp(singleSeg.sourceEnd)}
+                      </span>
+                    )}
                   </button>
                 </>
               ) : (
@@ -323,21 +443,31 @@ export default function Timeline({
                               type="button"
                               data-handle="trim-clip-start"
                               aria-label={`Trim Clip ${i + 1} start handle`}
-                              title="Drag to trim clip start"
+                              title="Drag inward to trim clip start"
                               onPointerDown={(e) => startClipTrim(e, seg, "start")}
-                              className="absolute inset-y-0 left-0 z-20 flex w-2.5 cursor-ew-resize items-center justify-center rounded-l bg-[#F5D66E] shadow hover:bg-[#ffe493]"
+                              className="absolute inset-y-0 left-0 z-20 flex w-3 touch-none cursor-ew-resize items-center justify-center rounded-l bg-[#F5D66E] shadow hover:bg-[#ffe493]"
                             >
-                              <span className="h-4 w-0.5 rounded-full bg-[#080808]" />
+                              <span className="pointer-events-none h-4 w-0.5 rounded-full bg-[#080808]" />
+                              {dragState?.type === "trim-clip-start" && dragState?.segmentId === seg.id && (
+                                <span className="pointer-events-none absolute left-4 top-1 whitespace-nowrap rounded bg-[#F5D66E] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#080808] shadow">
+                                  {formatTimestamp(seg.sourceStart)}
+                                </span>
+                              )}
                             </button>
                             <button
                               type="button"
                               data-handle="trim-clip-end"
                               aria-label={`Trim Clip ${i + 1} end handle`}
-                              title="Drag to trim clip end"
+                              title="Drag inward to trim clip end"
                               onPointerDown={(e) => startClipTrim(e, seg, "end")}
-                              className="absolute inset-y-0 right-0 z-20 flex w-2.5 cursor-ew-resize items-center justify-center rounded-r bg-[#F5D66E] shadow hover:bg-[#ffe493]"
+                              className="absolute inset-y-0 right-0 z-20 flex w-3 touch-none cursor-ew-resize items-center justify-center rounded-r bg-[#F5D66E] shadow hover:bg-[#ffe493]"
                             >
-                              <span className="h-4 w-0.5 rounded-full bg-[#080808]" />
+                              <span className="pointer-events-none h-4 w-0.5 rounded-full bg-[#080808]" />
+                              {dragState?.type === "trim-clip-end" && dragState?.segmentId === seg.id && (
+                                <span className="pointer-events-none absolute right-4 top-1 whitespace-nowrap rounded bg-[#F5D66E] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#080808] shadow">
+                                  {formatTimestamp(seg.sourceEnd)}
+                                </span>
+                              )}
                             </button>
                           </>
                         )}
@@ -463,9 +593,13 @@ export default function Timeline({
               })}
             </div>
 
-            {/* Privacy effects */}
+            {/* Privacy & custom effects */}
             <div onPointerDown={startLaneDrag} className={TRACK_ROW_CLASS}>
-              {blurRegions.length === 0 && <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-[#555]">No privacy effects</span>}
+              {blurRegions.length === 0 && effectSegments.length === 0 && (
+                <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-[#555]">
+                  No filters or privacy effects
+                </span>
+              )}
               {blurRegions.map((region, index) => {
                 const left = timeToPct(overlayDisplayTime(region.startTime));
                 const right = timeToPct(overlayDisplayTime(region.endTime));
@@ -478,6 +612,65 @@ export default function Timeline({
                   </button>
                 );
               })}
+              {effectSegments.map((fx, index) => {
+                const left = timeToPct(overlayDisplayTime(fx.startTime));
+                const right = timeToPct(overlayDisplayTime(fx.endTime));
+                const active = selectedEffectId === fx.id;
+                const draggingThis =
+                  dragState?.effectId === fx.id &&
+                  (dragState.type === "effect-move" ||
+                    dragState.type === "effect-resize-start" ||
+                    dragState.type === "effect-resize-end");
+                const preset = getEffectPreset(fx.presetId);
+                return (
+                  <div
+                    key={fx.id}
+                    data-handle="effect-block"
+                    onPointerDown={(e) => startEffectDrag(e, fx, "effect-move")}
+                    style={{ left: `${left}%`, width: `${Math.max(1.5, right - left)}%` }}
+                    title={`${preset.name} (${formatTimestamp(fx.startTime)}–${formatTimestamp(fx.endTime)}) · Drag to move, edges to resize`}
+                    className={`group absolute inset-y-0.5 z-10 flex touch-none cursor-grab items-center rounded border px-2 text-[10px] font-semibold active:cursor-grabbing ${
+                      active
+                        ? "border-[#F5D66E] bg-[#F5D66E]/25 text-[#F5D66E] ring-1 ring-[#F5D66E]/40"
+                        : "border-purple-400/60 bg-purple-500/20 text-purple-200 hover:bg-purple-500/30"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      data-handle="effect-resize-start"
+                      aria-label={`Resize Effect ${index + 1} start`}
+                      onPointerDown={(e) => startEffectDrag(e, fx, "effect-resize-start")}
+                      className={`absolute inset-y-0 left-0 z-20 flex w-2 touch-none cursor-ew-resize items-center justify-center rounded-l ${
+                        active ? "bg-[#F5D66E]" : "bg-purple-300/70 opacity-0 group-hover:opacity-100"
+                      }`}
+                    >
+                      <span className="pointer-events-none h-3 w-0.5 rounded-full bg-[#080808]" />
+                    </button>
+                    <span className="pointer-events-none truncate px-0.5">
+                      {draggingThis
+                        ? `${formatTimestamp(fx.startTime)} – ${formatTimestamp(fx.endTime)}`
+                        : `${preset.shortName} #${index + 1}`}
+                    </span>
+                    <button
+                      type="button"
+                      data-handle="effect-resize-end"
+                      aria-label={`Resize Effect ${index + 1} end`}
+                      onPointerDown={(e) => startEffectDrag(e, fx, "effect-resize-end")}
+                      className={`absolute inset-y-0 right-0 z-20 flex w-2 touch-none cursor-ew-resize items-center justify-center rounded-r ${
+                        active ? "bg-[#F5D66E]" : "bg-purple-300/70 opacity-0 group-hover:opacity-100"
+                      }`}
+                    >
+                      <span className="pointer-events-none h-3 w-0.5 rounded-full bg-[#080808]" />
+                    </button>
+                  </div>
+                );
+              })}
+              {dragState?.snapTime !== null && dragState?.snapTime !== undefined && (
+                <div
+                  style={{ left: `${timeToPct(overlayDisplayTime(dragState.snapTime))}%` }}
+                  className="pointer-events-none absolute inset-y-0 z-20 w-px bg-[#F5D66E]"
+                />
+              )}
             </div>
 
             {/* Shared playhead across every lane */}
