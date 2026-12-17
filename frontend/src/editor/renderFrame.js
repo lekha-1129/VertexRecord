@@ -1,5 +1,6 @@
 import { buildFilterCssForSegment, computeSmoothZoomRect } from "./effectCatalog.js";
 import { DEFAULT_TEXT_FONT, buildCanvasFontString } from "./fontCatalog.js";
+import { drawTransitionComposite } from "./transitionCatalog.js";
 
 /**
  * Shared frame compositor used by both the live editor preview canvas
@@ -121,7 +122,7 @@ function drawTextOverlay(ctx, outWidth, outHeight, overlay) {
 
   const scale = outHeight / 720;
   const fontSize = Math.max(12, Math.round((Number(overlay.fontSize) || 32) * scale));
-  const lines = text.split(/\r?\n/);
+  const rawLines = text.split(/\r?\n/);
   const lineHeight = Math.round(fontSize * 1.28);
 
   ctx.save();
@@ -134,10 +135,33 @@ function drawTextOverlay(ctx, outWidth, outHeight, overlay) {
   ctx.textBaseline = "middle";
   ctx.textAlign = "center";
 
-  const maxLineWidth = lines.reduce((m, line) => Math.max(m, ctx.measureText(line).width), 0);
   const padX = Math.round(fontSize * 0.55);
   const padY = Math.round(fontSize * 0.35);
-  const boxW = maxLineWidth + padX * 2;
+  const targetBoxW = overlay.boxWidth ? Math.max(80, Number(overlay.boxWidth) * outWidth) : null;
+  const maxTextW = targetBoxW ? Math.max(40, targetBoxW - padX * 2) : null;
+
+  const lines = [];
+  for (const rawLine of rawLines) {
+    if (!maxTextW || ctx.measureText(rawLine).width <= maxTextW) {
+      lines.push(rawLine);
+      continue;
+    }
+    const words = rawLine.split(/\s+/);
+    let current = "";
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (ctx.measureText(candidate).width <= maxTextW) {
+        current = candidate;
+      } else {
+        if (current) lines.push(current);
+        current = word;
+      }
+    }
+    if (current) lines.push(current);
+  }
+
+  const maxLineWidth = lines.reduce((m, line) => Math.max(m, ctx.measureText(line).width), 0);
+  const boxW = targetBoxW ? Math.max(targetBoxW, maxLineWidth + padX * 2) : maxLineWidth + padX * 2;
   const boxH = lines.length * lineHeight + padY * 2;
 
   const cx = Math.max(boxW / 2, Math.min(outWidth - boxW / 2, (Number(overlay.x) ?? 0.5) * outWidth));
@@ -284,12 +308,14 @@ export function renderCompositeFrame({
   sourceTime = editedTime,
   cursorEvents = null,
   skipCrop = false,
+  transitionBlend = null,
 }) {
-  if (!ctx || !source || !srcWidth || !srcHeight || !outWidth || !outHeight) return;
+  if (!ctx || !outWidth || !outHeight) return;
+  if (!transitionBlend && (!source || !srcWidth || !srcHeight)) return;
 
   const cropRect = skipCrop
-    ? { sx: 0, sy: 0, sw: srcWidth, sh: srcHeight }
-    : getCroppedSourceRect(srcWidth, srcHeight, edl?.crop);
+    ? { sx: 0, sy: 0, sw: srcWidth || outWidth, sh: srcHeight || outHeight }
+    : getCroppedSourceRect(srcWidth || outWidth, srcHeight || outHeight, edl?.crop);
 
   const activeEffects = (edl?.effectSegments || []).filter(
     (fx) => editedTime >= fx.startTime - 0.001 && editedTime <= fx.endTime + 0.001
@@ -315,17 +341,26 @@ export function renderCompositeFrame({
   if ("filter" in ctx && filterParts.length > 0) {
     ctx.filter = filterParts.join(" ");
   }
-  ctx.drawImage(
-    source,
-    drawRect.sx,
-    drawRect.sy,
-    drawRect.sw,
-    drawRect.sh,
-    0,
-    0,
-    outWidth,
-    outHeight
-  );
+  if (transitionBlend) {
+    drawTransitionComposite({
+      ctx,
+      ...transitionBlend,
+      outWidth,
+      outHeight,
+    });
+  } else {
+    ctx.drawImage(
+      source,
+      drawRect.sx,
+      drawRect.sy,
+      drawRect.sw,
+      drawRect.sh,
+      0,
+      0,
+      outWidth,
+      outHeight
+    );
+  }
   if ("filter" in ctx) ctx.filter = "none";
   ctx.restore();
 

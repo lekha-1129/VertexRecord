@@ -4,6 +4,7 @@ import { editedTimeToSource, getEditedDuration, getSegmentLayouts } from "./edl"
 import { ensureFontLoaded } from "./fontCatalog";
 import { getCroppedSourceRect, renderCompositeFrame } from "./renderFrame";
 import { probeExportCapabilities, seekVideo } from "./mediaProbe";
+import { findActiveTransitionAtTime } from "./transitionCatalog";
 
 export const RESOLUTION_PRESETS = [
   { id: "original", label: "Original", maxHeight: null },
@@ -59,21 +60,44 @@ export function computeTargetBitrate(width, height, fps, qualityId) {
   return Math.max(200_000, Math.min(20_000_000, bps));
 }
 
-async function renderEditedAudioBuffer(blob, edl) {
+function resolveSourceBlobsMap(primaryBlob, edl, mediaSources = {}) {
+  const map = { primary: primaryBlob };
+  if (mediaSources && typeof mediaSources === "object") {
+    for (const [k, v] of Object.entries(mediaSources)) {
+      if (v?.blob) map[k] = v.blob;
+    }
+  }
+  return map;
+}
+
+async function renderEditedAudioBuffer(blob, edl, mediaSources = {}) {
   const hasExtra = Boolean(edl?.audio?.extraTrack?.file);
   if (!edl?.audio || (edl.audio.muted && !hasExtra)) return null;
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC || typeof OfflineAudioContext === "undefined") return null;
 
+  const layouts = getSegmentLayouts(edl.segments);
+  const totalDuration = getEditedDuration(edl.segments);
+  if (totalDuration <= 0) return null;
+
+  const sourceBlobs = resolveSourceBlobsMap(blob, edl, mediaSources);
+  const usedSourceIds = Array.from(
+    new Set(layouts.map((s) => s.sourceId || "primary"))
+  );
+
   const decodeCtx = new AC();
-  let sourceBuffer = null;
+  const decodedBuffers = {};
   let extraBuffer = null;
   try {
     if (!edl.audio.muted) {
-      try {
-        sourceBuffer = await decodeCtx.decodeAudioData(await blob.arrayBuffer());
-      } catch {
-        sourceBuffer = null;
+      for (const sid of usedSourceIds) {
+        const b = sourceBlobs[sid] || blob;
+        if (!b) continue;
+        try {
+          decodedBuffers[sid] = await decodeCtx.decodeAudioData(await b.arrayBuffer());
+        } catch {
+          decodedBuffers[sid] = null;
+        }
       }
     }
     if (hasExtra) {
@@ -87,16 +111,19 @@ async function renderEditedAudioBuffer(blob, edl) {
     await decodeCtx.close().catch(() => {});
   }
 
-  const hasValidSource = sourceBuffer && sourceBuffer.length > 0 && sourceBuffer.numberOfChannels > 0;
+  const validSourceBuffers = Object.values(decodedBuffers).filter(
+    (buf) => buf && buf.length > 0 && buf.numberOfChannels > 0
+  );
+  const hasValidSource = validSourceBuffers.length > 0;
   const hasValidExtra = extraBuffer && extraBuffer.length > 0 && extraBuffer.numberOfChannels > 0;
   if (!hasValidSource && !hasValidExtra) return null;
 
-  const layouts = getSegmentLayouts(edl.segments);
-  const totalDuration = getEditedDuration(edl.segments);
-  if (totalDuration <= 0) return null;
-
   const sampleRate = 48000;
-  const channels = Math.min(2, Math.max(hasValidSource ? sourceBuffer.numberOfChannels : 0, hasValidExtra ? extraBuffer.numberOfChannels : 0) || 2);
+  const maxSrcChannels = validSourceBuffers.reduce(
+    (mx, buf) => Math.max(mx, buf.numberOfChannels),
+    0
+  );
+  const channels = Math.min(2, Math.max(maxSrcChannels, hasValidExtra ? extraBuffer.numberOfChannels : 0) || 2);
   const totalSamples = Math.max(1, Math.ceil(totalDuration * sampleRate));
 
   const offline = new OfflineAudioContext(channels, totalSamples, sampleRate);
@@ -126,6 +153,8 @@ async function renderEditedAudioBuffer(blob, edl) {
 
     for (const seg of layouts) {
       if (seg.muted) continue;
+      const segBuffer = decodedBuffers[seg.sourceId || "primary"];
+      if (!segBuffer || !segBuffer.length || !segBuffer.numberOfChannels) continue;
       const segGain = offline.createGain();
       const vol = Math.max(0, Math.min(2, Number(seg.volume) ?? 1));
       segGain.gain.setValueAtTime(vol, 0);
@@ -133,11 +162,11 @@ async function renderEditedAudioBuffer(blob, edl) {
 
       const segSpeed = seg.speed || 1;
       const src = offline.createBufferSource();
-      src.buffer = sourceBuffer;
+      src.buffer = segBuffer;
       src.playbackRate.setValueAtTime(segSpeed, 0);
       src.connect(segGain);
-      const offset = Math.max(0, Math.min(seg.sourceStart, sourceBuffer.duration - 0.01));
-      const maxSourceDur = Math.max(0.01, sourceBuffer.duration - offset);
+      const offset = Math.max(0, Math.min(seg.sourceStart, segBuffer.duration - 0.01));
+      const maxSourceDur = Math.max(0.01, segBuffer.duration - offset);
       const playEditedDur = Math.max(0.01, Math.min(seg.duration, maxSourceDur / segSpeed));
       src.start(seg.editedStart, offset);
       src.stop(seg.editedStart + playEditedDur);
@@ -231,6 +260,7 @@ async function encodeAudioBufferWithWebCodecs(audioBuffer, audioCodec, muxer, si
 
 async function exportWithWebCodecs({
   sourceBlob,
+  mediaSources,
   mediaInfo,
   edl,
   format,
@@ -280,8 +310,12 @@ async function exportWithWebCodecs({
   videoCodec = verifiedCodec;
 
   onProgress?.({ percent: 2, stage: "Preparing audio track..." });
-  const hasAnyExportAudio = Boolean(mediaInfo.hasAudio || edl?.audio?.extraTrack?.file);
-  const audioBuffer = hasAnyExportAudio ? await renderEditedAudioBuffer(sourceBlob, edl) : null;
+  const anySegmentHasAudio = Boolean(
+    mediaInfo.hasAudio ||
+      Object.values(mediaSources || {}).some((s) => s?.hasAudio) ||
+      edl?.audio?.extraTrack?.file
+  );
+  const audioBuffer = anySegmentHasAudio ? await renderEditedAudioBuffer(sourceBlob, edl, mediaSources) : null;
   if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
 
   const hasEncodedAudio = Boolean(audioBuffer && formatCap.audioCodec);
@@ -333,11 +367,12 @@ async function exportWithWebCodecs({
     error: (err) => { encoderError = err; },
   });
 
-  const videoUrl = URL.createObjectURL(sourceBlob);
-  const video = document.createElement("video");
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = "auto";
+  const sourceBlobs = resolveSourceBlobsMap(sourceBlob, edl, mediaSources);
+  const usedSourceIds = Array.from(
+    new Set((edl.segments || []).map((s) => s.sourceId || "primary"))
+  );
+  const loadedVideos = {};
+  const loadedUrls = [];
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -354,42 +389,99 @@ async function exportWithWebCodecs({
       latencyMode: "quality",
     });
 
-    await new Promise((resolve, reject) => {
-      const onReady = () => { cleanup(); resolve(); };
-      const onErr = () => { cleanup(); reject(new Error("Could not load source video for export")); };
-      const cleanup = () => {
-        video.removeEventListener("loadeddata", onReady);
-        video.removeEventListener("error", onErr);
-      };
-      video.addEventListener("loadeddata", onReady);
-      video.addEventListener("error", onErr);
-      video.src = videoUrl;
-    });
+    for (const sid of usedSourceIds) {
+      const blob = sourceBlobs[sid] || sourceBlob;
+      const vidUrl = URL.createObjectURL(blob);
+      loadedUrls.push(vidUrl);
+      const vid = document.createElement("video");
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = "auto";
+      await new Promise((resolve, reject) => {
+        const onReady = () => { cleanup(); resolve(); };
+        const onErr = () => { cleanup(); reject(new Error("Could not load source video for export")); };
+        const cleanup = () => {
+          vid.removeEventListener("loadeddata", onReady);
+          vid.removeEventListener("error", onErr);
+        };
+        vid.addEventListener("loadeddata", onReady);
+        vid.addEventListener("error", onErr);
+        vid.src = vidUrl;
+      });
+      loadedVideos[sid] = vid;
+    }
 
-    const srcWidth = video.videoWidth || mediaInfo.width;
-    const srcHeight = video.videoHeight || mediaInfo.height;
     if (typeof document !== "undefined") {
       await Promise.all(
         (edl?.textOverlays || []).map((t) => ensureFontLoaded(t.fontFamily, t.fontWeight, t.fontStyle))
       );
       if (document.fonts?.ready) await document.fonts.ready.catch(() => {});
     }
+    const layouts = getSegmentLayouts(edl.segments);
     const frameDurationUs = Math.round(1_000_000 / exportFps);
     const keyFrameInterval = exportFps * 2;
+    const trFromCanvas = document.createElement("canvas");
 
     for (let i = 0; i < totalFrames; i++) {
       if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
       if (encoderError) throw encoderError;
 
       const editedTime = Math.min(totalDuration - 0.001, i / exportFps);
-      const { sourceTime } = editedTimeToSource(edl.segments, editedTime);
+      const { segment, sourceTime } = editedTimeToSource(edl.segments, editedTime);
+      const activeVideo = loadedVideos[segment?.sourceId || "primary"] || loadedVideos.primary;
+      const srcWidth = activeVideo?.videoWidth || mediaInfo.width;
+      const srcHeight = activeVideo?.videoHeight || mediaInfo.height;
 
-      await seekVideo(video, sourceTime);
-      if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
+      let transitionBlend = null;
+      const activeTr = findActiveTransitionAtTime(layouts, editedTime);
+      if (activeTr) {
+        const fromSid = activeTr.prevSeg.sourceId || "primary";
+        const toSid = activeTr.nextSeg.sourceId || "primary";
+        const fromVid = loadedVideos[fromSid] || loadedVideos.primary;
+        const toVid = loadedVideos[toSid] || loadedVideos.primary;
+        const fromTime =
+          editedTime < activeTr.seamTime
+            ? Math.min(activeTr.prevSeg.sourceEnd, sourceTime)
+            : activeTr.prevSeg.sourceEnd;
+        const toTime =
+          editedTime >= activeTr.seamTime
+            ? Math.max(activeTr.nextSeg.sourceStart, sourceTime)
+            : activeTr.nextSeg.sourceStart;
+
+        await seekVideo(fromVid, fromTime);
+        if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
+        const fw = fromVid.videoWidth || mediaInfo.width;
+        const fh = fromVid.videoHeight || mediaInfo.height;
+        if (fromSid === toSid) {
+          if (trFromCanvas.width !== fw || trFromCanvas.height !== fh) {
+            trFromCanvas.width = fw;
+            trFromCanvas.height = fh;
+          }
+          trFromCanvas.getContext("2d", { alpha: false })?.drawImage(fromVid, 0, 0, fw, fh);
+        }
+        await seekVideo(toVid, toTime);
+        if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
+        const tw = toVid.videoWidth || mediaInfo.width;
+        const th = toVid.videoHeight || mediaInfo.height;
+        transitionBlend = {
+          fromSource: fromSid === toSid ? trFromCanvas : fromVid,
+          fromW: fw,
+          fromH: fh,
+          toSource: toVid,
+          toW: tw,
+          toH: th,
+          type: activeTr.type,
+          direction: activeTr.direction,
+          progress: activeTr.progress,
+        };
+      } else {
+        await seekVideo(activeVideo, sourceTime);
+        if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
+      }
 
       renderCompositeFrame({
         ctx,
-        source: video,
+        source: activeVideo,
         srcWidth,
         srcHeight,
         outWidth: width,
@@ -397,7 +489,8 @@ async function exportWithWebCodecs({
         edl,
         editedTime,
         sourceTime,
-        cursorEvents: mediaInfo.cursorEvents,
+        cursorEvents: !segment?.sourceId || segment.sourceId === "primary" ? mediaInfo.cursorEvents : null,
+        transitionBlend,
       });
 
       const timestampUs = Math.round((i / exportFps) * 1_000_000);
@@ -453,14 +546,19 @@ async function exportWithWebCodecs({
     if (videoEncoder.state !== "closed") {
       try { videoEncoder.close(); } catch { /* ignore */ }
     }
-    video.removeAttribute("src");
-    video.load();
-    URL.revokeObjectURL(videoUrl);
+    for (const vid of Object.values(loadedVideos)) {
+      vid.removeAttribute("src");
+      vid.load();
+    }
+    for (const u of loadedUrls) {
+      URL.revokeObjectURL(u);
+    }
   }
 }
 
 async function exportWithMediaRecorder({
   sourceBlob,
+  mediaSources,
   mediaInfo,
   edl,
   format,
@@ -483,11 +581,10 @@ async function exportWithMediaRecorder({
   const layouts = getSegmentLayouts(edl.segments);
   const totalDuration = getEditedDuration(edl.segments);
 
-  const videoUrl = URL.createObjectURL(sourceBlob);
-  const video = document.createElement("video");
-  video.playsInline = true;
-  video.preload = "auto";
-  video.muted = false;
+  const sourceBlobs = resolveSourceBlobsMap(sourceBlob, edl, mediaSources);
+  const usedSourceIds = Array.from(new Set(layouts.map((s) => s.sourceId || "primary")));
+  const loadedVideos = {};
+  const loadedUrls = [];
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -499,34 +596,54 @@ async function exportWithMediaRecorder({
   let rafId = null;
 
   try {
-    await new Promise((resolve, reject) => {
-      const onReady = () => { cleanup(); resolve(); };
-      const onErr = () => { cleanup(); reject(new Error("Could not load video for export")); };
-      const cleanup = () => {
-        video.removeEventListener("loadeddata", onReady);
-        video.removeEventListener("error", onErr);
-      };
-      video.addEventListener("loadeddata", onReady);
-      video.addEventListener("error", onErr);
-      video.src = videoUrl;
-    });
+    for (const sid of usedSourceIds) {
+      const b = sourceBlobs[sid] || sourceBlob;
+      const vidUrl = URL.createObjectURL(b);
+      loadedUrls.push(vidUrl);
+      const vid = document.createElement("video");
+      vid.playsInline = true;
+      vid.preload = "auto";
+      vid.muted = false;
+      await new Promise((resolve, reject) => {
+        const onReady = () => { cleanup(); resolve(); };
+        const onErr = () => { cleanup(); reject(new Error("Could not load video for export")); };
+        const cleanup = () => {
+          vid.removeEventListener("loadeddata", onReady);
+          vid.removeEventListener("error", onErr);
+        };
+        vid.addEventListener("loadeddata", onReady);
+        vid.addEventListener("error", onErr);
+        vid.src = vidUrl;
+      });
+      loadedVideos[sid] = vid;
+    }
 
     const stream = canvas.captureStream(exportFps);
-    let gainNode = null;
+    const gainBySource = {};
+    const anyAudio = Boolean(
+      mediaInfo.hasAudio || Object.values(mediaSources || {}).some((s) => s?.hasAudio)
+    );
 
-    if (mediaInfo.hasAudio && !edl.audio?.muted) {
+    if (anyAudio && !edl.audio?.muted) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) {
         audioCtx = new AC();
-        const sourceNode = audioCtx.createMediaElementSource(video);
-        gainNode = audioCtx.createGain();
         const dest = audioCtx.createMediaStreamDestination();
-        sourceNode.connect(gainNode);
-        gainNode.connect(dest);
+        for (const [sid, vid] of Object.entries(loadedVideos)) {
+          try {
+            const sourceNode = audioCtx.createMediaElementSource(vid);
+            const g = audioCtx.createGain();
+            sourceNode.connect(g);
+            g.connect(dest);
+            gainBySource[sid] = g;
+          } catch {
+            vid.muted = true;
+          }
+        }
         dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
       }
     } else {
-      video.muted = true;
+      for (const vid of Object.values(loadedVideos)) vid.muted = true;
     }
 
     const chunks = [];
@@ -559,15 +676,20 @@ async function exportWithMediaRecorder({
     }
 
     rec.start(250);
-    const srcWidth = video.videoWidth || mediaInfo.width;
-    const srcHeight = video.videoHeight || mediaInfo.height;
+    const trFromCanvas = document.createElement("canvas");
+    let trSnapshotSeam = -1;
 
     for (let idx = 0; idx < layouts.length; idx++) {
       const seg = layouts[idx];
+      const sid = seg.sourceId || "primary";
+      const vid = loadedVideos[sid] || loadedVideos.primary;
+      const srcWidth = vid.videoWidth || mediaInfo.width;
+      const srcHeight = vid.videoHeight || mediaInfo.height;
+      const gainNode = gainBySource[sid] || null;
       const segSpeed = seg.speed || 1;
       if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
-      await seekVideo(video, seg.sourceStart);
-      video.playbackRate = segSpeed;
+      await seekVideo(vid, seg.sourceStart);
+      vid.playbackRate = segSpeed;
       if (audioCtx && audioCtx.state === "suspended") await audioCtx.resume();
 
       await new Promise((resolveSeg, rejectSeg) => {
@@ -576,7 +698,7 @@ async function exportWithMediaRecorder({
           if (finished) return;
           finished = true;
           cancelAnimationFrame(rafId);
-          video.pause();
+          vid.pause();
           resolveSeg();
         };
 
@@ -584,16 +706,16 @@ async function exportWithMediaRecorder({
           if (signal?.aborted) {
             finished = true;
             cancelAnimationFrame(rafId);
-            video.pause();
+            vid.pause();
             rejectSeg(new DOMException("Export cancelled", "AbortError"));
             return;
           }
-          const curSrc = video.currentTime;
+          const curSrc = vid.currentTime;
           const local = Math.max(0, (curSrc - seg.sourceStart) / segSpeed);
           const editedTime = seg.editedStart + Math.min(seg.duration, local);
 
           if (gainNode && audioCtx) {
-            let gain = baseVolume;
+            let gain = seg.muted ? 0 : baseVolume * (seg.volume ?? 1);
             if (fadeIn > 0.01 && editedTime < fadeIn) {
               gain *= editedTime / fadeIn;
             }
@@ -603,9 +725,57 @@ async function exportWithMediaRecorder({
             gainNode.gain.setValueAtTime(Math.max(0, gain), audioCtx.currentTime);
           }
 
+          let transitionBlend = null;
+          const activeTr = findActiveTransitionAtTime(layouts, editedTime);
+          if (activeTr) {
+            const fromSid = activeTr.prevSeg.sourceId || "primary";
+            const toSid = activeTr.nextSeg.sourceId || "primary";
+            const fromVid = loadedVideos[fromSid] || loadedVideos.primary;
+            const toVid = loadedVideos[toSid] || loadedVideos.primary;
+            if (editedTime < activeTr.seamTime && fromVid?.readyState >= 2) {
+              const fw = fromVid.videoWidth || mediaInfo.width;
+              const fh = fromVid.videoHeight || mediaInfo.height;
+              if (trFromCanvas.width !== fw || trFromCanvas.height !== fh) {
+                trFromCanvas.width = fw;
+                trFromCanvas.height = fh;
+              }
+              trFromCanvas.getContext("2d", { alpha: false })?.drawImage(fromVid, 0, 0, fw, fh);
+              trSnapshotSeam = activeTr.seamIndex;
+            }
+            if (fromSid !== toSid && fromVid?.readyState >= 2 && toVid?.readyState >= 2) {
+              transitionBlend = {
+                fromSource: fromVid,
+                fromW: fromVid.videoWidth || mediaInfo.width,
+                fromH: fromVid.videoHeight || mediaInfo.height,
+                toSource: toVid,
+                toW: toVid.videoWidth || mediaInfo.width,
+                toH: toVid.videoHeight || mediaInfo.height,
+                type: activeTr.type,
+                direction: activeTr.direction,
+                progress: activeTr.progress,
+              };
+            } else if (
+              editedTime >= activeTr.seamTime &&
+              trSnapshotSeam === activeTr.seamIndex &&
+              toVid?.readyState >= 2
+            ) {
+              transitionBlend = {
+                fromSource: trFromCanvas,
+                fromW: trFromCanvas.width,
+                fromH: trFromCanvas.height,
+                toSource: toVid,
+                toW: toVid.videoWidth || mediaInfo.width,
+                toH: toVid.videoHeight || mediaInfo.height,
+                type: activeTr.type,
+                direction: activeTr.direction,
+                progress: activeTr.progress,
+              };
+            }
+          }
+
           renderCompositeFrame({
             ctx,
-            source: video,
+            source: vid,
             srcWidth,
             srcHeight,
             outWidth: width,
@@ -613,7 +783,8 @@ async function exportWithMediaRecorder({
             edl,
             editedTime,
             sourceTime: curSrc,
-            cursorEvents: mediaInfo.cursorEvents,
+            cursorEvents: sid === "primary" ? mediaInfo.cursorEvents : null,
+            transitionBlend,
           });
 
           onProgress?.({
@@ -621,14 +792,14 @@ async function exportWithMediaRecorder({
             stage: `Recording edited stream (${Math.round(editedTime)}s / ${Math.round(totalDuration)}s)...`,
           });
 
-          if (curSrc >= seg.sourceEnd - 0.02 * segSpeed || video.ended) {
+          if (curSrc >= seg.sourceEnd - 0.02 * segSpeed || vid.ended) {
             finishSeg();
             return;
           }
           rafId = requestAnimationFrame(tick);
         };
 
-        video.play().then(() => {
+        vid.play().then(() => {
           rafId = requestAnimationFrame(tick);
         }).catch(rejectSeg);
       });
@@ -646,7 +817,7 @@ async function exportWithMediaRecorder({
       height,
       fps: exportFps,
       duration: totalDuration,
-      hasAudio: Boolean((mediaInfo.hasAudio && !edl.audio?.muted) || edl?.audio?.extraTrack?.file),
+      hasAudio: Boolean((anyAudio && !edl.audio?.muted) || edl?.audio?.extraTrack?.file),
     };
   } finally {
     cancelAnimationFrame(rafId);
@@ -656,14 +827,19 @@ async function exportWithMediaRecorder({
     if (audioCtx) {
       await audioCtx.close().catch(() => {});
     }
-    video.removeAttribute("src");
-    video.load();
-    URL.revokeObjectURL(videoUrl);
+    for (const vid of Object.values(loadedVideos)) {
+      vid.removeAttribute("src");
+      vid.load();
+    }
+    for (const u of loadedUrls) {
+      URL.revokeObjectURL(u);
+    }
   }
 }
 
 export async function exportEditedVideo({
   sourceBlob,
+  mediaSources,
   mediaInfo,
   edl,
   format = "webm",
@@ -685,6 +861,7 @@ export async function exportEditedVideo({
     try {
       return await exportWithWebCodecs({
         sourceBlob,
+        mediaSources,
         mediaInfo,
         edl,
         format,
@@ -702,6 +879,7 @@ export async function exportEditedVideo({
         onProgress?.({ percent: 5, stage: "Switching to browser stream fallback..." });
         return exportWithMediaRecorder({
           sourceBlob,
+          mediaSources,
           mediaInfo,
           edl,
           format,
@@ -719,6 +897,7 @@ export async function exportEditedVideo({
 
   return exportWithMediaRecorder({
     sourceBlob,
+    mediaSources,
     mediaInfo,
     edl,
     format,

@@ -280,7 +280,8 @@ export default function Dashboard() {
     return <PageLoading className="h-full" />;
   }
 
-  const visible = filteredItems || [];
+  const allFiltered = filteredItems || [];
+  const visible = allFiltered.slice(0, 3);
 
   return (
     <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="space-y-8">
@@ -372,7 +373,18 @@ export default function Dashboard() {
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-bold text-white">Recent recordings</h2>
+        <div className="flex items-center gap-3">
+          <h2 className="text-lg font-bold text-white">Recent recordings</h2>
+          {allFiltered.length > 3 && (
+            <button
+              type="button"
+              onClick={() => navigate("/library")}
+              className="text-xs font-semibold text-[#F5D66E] hover:underline"
+            >
+              View all ({allFiltered.length})
+            </button>
+          )}
+        </div>
         <select id="dashboard-sort" name="dashboard-sort" aria-label="Sort recent recordings" value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="input-field w-auto sm:w-44 text-sm">
           <option value="newest">Newest first</option>
           <option value="oldest">Oldest first</option>

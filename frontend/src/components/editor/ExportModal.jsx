@@ -19,6 +19,7 @@ export default function ExportModal({
   open,
   onClose,
   sourceBlob,
+  mediaSources,
   mediaInfo,
   edl,
   title,
@@ -93,6 +94,7 @@ export default function ExportModal({
     try {
       const res = await exportEditedVideo({
         sourceBlob,
+        mediaSources,
         mediaInfo,
         edl,
         format,

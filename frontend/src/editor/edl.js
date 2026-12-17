@@ -1,3 +1,11 @@
+import {
+  DEFAULT_TRANSITION_DIRECTION,
+  DEFAULT_TRANSITION_DURATION,
+  getTransitionPreset,
+  normalizeTransitionDirection,
+  normalizeTransitionDuration,
+} from "./transitionCatalog.js";
+
 export const MIN_SEGMENT_DURATION = 0.2;
 export const SPEED_PRESETS = [0.5, 1, 1.5, 2];
 
@@ -158,6 +166,85 @@ export function splitSegmentAt(segments, editedTime) {
   return { segments: next, createdId: right.id, error: null };
 }
 
+export function getSegmentMaxDuration(seg, fallbackDuration) {
+  const own = Number(seg?.sourceDuration);
+  if (Number.isFinite(own) && own >= MIN_SEGMENT_DURATION) return own;
+  return Math.max(MIN_SEGMENT_DURATION, Number(fallbackDuration) || 1);
+}
+
+export function insertSegmentAt(segments, insertIndex, newSegment) {
+  const list = Array.isArray(segments) ? segments : [];
+  if (!newSegment) return { segments: list, error: "Invalid clip to insert." };
+  const rawDur = Number(newSegment.sourceDuration ?? newSegment.sourceEnd ?? 0);
+  if (!Number.isFinite(rawDur) || rawDur < MIN_SEGMENT_DURATION) {
+    return {
+      segments: list,
+      error: `Inserted clip must be at least ${MIN_SEGMENT_DURATION}s long.`,
+    };
+  }
+  const sourceStart = Math.max(0, Number(newSegment.sourceStart) || 0);
+  const sourceEnd = Number(Math.max(sourceStart + MIN_SEGMENT_DURATION, Number(newSegment.sourceEnd) || rawDur).toFixed(3));
+  const clampedIdx = Math.max(0, Math.min(list.length, Number(insertIndex) || 0));
+  const entryTransition = getTransitionPreset(newSegment.entryTransition).id;
+  const exitTransition = getTransitionPreset(newSegment.exitTransition).id;
+  const transitionDirection = normalizeTransitionDirection(
+    newSegment.transitionDirection || DEFAULT_TRANSITION_DIRECTION
+  );
+  const transitionDuration = normalizeTransitionDuration(
+    newSegment.transitionDuration ?? DEFAULT_TRANSITION_DURATION
+  );
+
+  const seg = {
+    id: newSegment.id || nextId("seg"),
+    sourceId: newSegment.sourceId || "primary",
+    sourceLabel: newSegment.sourceLabel || "",
+    sourceDuration: Number(rawDur.toFixed(3)),
+    sourceStart: Number(sourceStart.toFixed(3)),
+    sourceEnd,
+    speed: normalizeSegmentSpeed(newSegment.speed ?? 1),
+    muted: Boolean(newSegment.muted),
+    volume: newSegment.volume !== undefined ? Number(newSegment.volume) : 1,
+    entryTransition,
+    exitTransition,
+    transitionDirection,
+    transitionDuration,
+  };
+  const next = [...list];
+  next.splice(clampedIdx, 0, seg);
+  return { segments: next, createdId: seg.id, insertedIndex: clampedIdx, error: null };
+}
+
+export function setSeamTransition(
+  segments,
+  seamIndex,
+  { type = "none", duration = DEFAULT_TRANSITION_DURATION, direction = DEFAULT_TRANSITION_DIRECTION } = {}
+) {
+  const list = Array.isArray(segments) ? segments : [];
+  if (seamIndex < 0 || seamIndex >= list.length - 1) return list;
+  const cleanType = getTransitionPreset(type).id;
+  const cleanDuration = normalizeTransitionDuration(duration);
+  const cleanDirection = normalizeTransitionDirection(direction);
+
+  return list.map((seg, idx) => {
+    if (idx === seamIndex) {
+      // Keep exitTransition aligned if cleared to "none", otherwise let incoming clip own the seam
+      return {
+        ...seg,
+        exitTransition: cleanType === "none" ? "none" : seg.exitTransition || "none",
+      };
+    }
+    if (idx === seamIndex + 1) {
+      return {
+        ...seg,
+        entryTransition: cleanType,
+        transitionDuration: cleanDuration,
+        transitionDirection: cleanDirection,
+      };
+    }
+    return seg;
+  });
+}
+
 export function deleteSegmentById(segments, segmentId) {
   if (!segments || segments.length <= 1) {
     return { segments, error: "At least one video segment must remain." };
@@ -188,6 +275,46 @@ export function moveSegmentById(segments, segmentId, direction) {
   const next = [...segments];
   [next[idx], next[target]] = [next[target], next[idx]];
   return { segments: next, error: null };
+}
+
+/**
+ * Move `segmentId` to boundary slot `targetBoundaryIndex` (0..segments.length).
+ * Dropping at `fromIndex` or `fromIndex + 1` is a no-op self-drop.
+ */
+export function moveSegmentToIndex(segments, segmentId, targetBoundaryIndex) {
+  const list = Array.isArray(segments) ? segments : [];
+  if (list.length <= 1) return { segments: list, moved: false, error: null };
+  const fromIndex = list.findIndex((s) => s.id === segmentId);
+  if (fromIndex === -1) return { segments: list, moved: false, error: "Segment not found." };
+
+  const clampedBoundary = Math.max(0, Math.min(list.length, Number(targetBoundaryIndex) || 0));
+  if (clampedBoundary === fromIndex || clampedBoundary === fromIndex + 1) {
+    return { segments: list, moved: false, fromIndex, toIndex: fromIndex, error: null };
+  }
+
+  const next = [...list];
+  const [item] = next.splice(fromIndex, 1);
+  const insertAt = clampedBoundary > fromIndex ? clampedBoundary - 1 : clampedBoundary;
+  next.splice(insertAt, 0, item);
+  return { segments: next, moved: true, fromIndex, toIndex: insertAt, error: null };
+}
+
+/**
+ * Swap two segments in-place by their IDs. Self-drop is a no-op.
+ */
+export function swapSegmentsById(segments, sourceId, targetId) {
+  const list = Array.isArray(segments) ? segments : [];
+  if (list.length <= 1 || !sourceId || !targetId || sourceId === targetId) {
+    return { segments: list, swapped: false, error: null };
+  }
+  const fromIndex = list.findIndex((s) => s.id === sourceId);
+  const toIndex = list.findIndex((s) => s.id === targetId);
+  if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) {
+    return { segments: list, swapped: false, error: null };
+  }
+  const next = [...list];
+  [next[fromIndex], next[toIndex]] = [next[toIndex], next[fromIndex]];
+  return { segments: next, swapped: true, fromIndex, toIndex, error: null };
 }
 
 export function updateSegmentAudio(segments, segmentId, patch = {}) {

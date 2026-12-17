@@ -56,10 +56,10 @@ function MediaLibraryPanel({ currentRecordingId, onOpenRecording }) {
   const [sort, setSort] = useState("newest");
   const [openingId, setOpeningId] = useState(null);
 
-  const load = async () => {
+  const load = async (force = false) => {
     setError("");
     try {
-      const recordings = await listUserRecordings(user?.id);
+      const recordings = await listUserRecordings(user?.id, { force });
       setItems(recordings);
       const urls = await getRecordingThumbnailUrls(recordings);
       setThumbUrls(urls);
@@ -108,7 +108,7 @@ function MediaLibraryPanel({ currentRecordingId, onOpenRecording }) {
           </div>
           <button
             type="button"
-            onClick={load}
+            onClick={() => load(true)}
             className="rounded-lg p-1.5 text-[#A1A1AA] transition hover:bg-[#292929] hover:text-white"
             title="Refresh media"
             aria-label="Refresh media"

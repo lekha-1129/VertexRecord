@@ -38,14 +38,17 @@ import {
   formatTimestamp,
   getEditedDuration,
   getSegmentLayouts,
+  insertSegmentAt,
   normalizeSegmentSpeed,
   pushHistory,
   redoHistory,
+  setSeamTransition,
   sourceTimeToEdited,
   splitSegmentAt,
   undoHistory,
   updateSegmentSpeed,
 } from "../../editor/edl";
+import { findActiveTransitionAtTime } from "../../editor/transitionCatalog";
 import {
   AI_VOICE_OPTIONS,
   base64WavToFile,
@@ -57,6 +60,7 @@ import { computeExportDimensions } from "../../editor/exportEngine";
 import { ensureFontLoaded } from "../../editor/fontCatalog";
 import {
   detectSilenceIntervals,
+  extractVideoAudioPeaks,
   generateTimelineThumbnails,
   probeAudioFile,
   probeVideoBlob,
@@ -65,10 +69,12 @@ import {
 import { renderCompositeFrame } from "../../editor/renderFrame";
 import { Button } from "../ui";
 import ExportModal from "./ExportModal";
+import InsertClipModal from "./InsertClipModal";
 import MediaLibraryPanel from "./MediaLibraryPanel";
 import PreviewOverlays from "./PreviewOverlays";
 import Timeline from "./Timeline";
 import ToolPanels from "./ToolPanels";
+import TransitionModal from "./TransitionModal";
 
 const SIDEBAR_TOOLS = [
   { id: "media", label: "Media", icon: Film },
@@ -192,6 +198,8 @@ export default function VideoEditor({
 
   const [silenceHint, setSilenceHint] = useState("");
   const [analyzingSilence, setAnalyzingSilence] = useState(false);
+  const [insertModalIndex, setInsertModalIndex] = useState(null);
+  const [transitionModalState, setTransitionModalState] = useState(null); // { seamIndex, initialTransition }
   const [aiState, setAiState] = useState({
     summary: "",
     beats: [],
@@ -200,6 +208,7 @@ export default function VideoEditor({
     paceMode: "fit",
     autoCaptions: true,
     tone: "clear, concise tutorial",
+    transcriptHint: "",
     analyzing: false,
     chatting: false,
     synthesizing: false,
@@ -214,6 +223,11 @@ export default function VideoEditor({
   const audioCtxRef = useRef(null);
   const gainNodeRef = useRef(null);
   const mediaSourceConnectedRef = useRef(false);
+  const mediaSourcesRef = useRef({});
+  const sourceVideoElsRef = useRef({});
+  const sourceGainMapRef = useRef({});
+  const transitionFromCanvasRef = useRef(null);
+  const transitionSnapshotSeamRef = useRef(-1);
   const rafRef = useRef(null);
   const isPlayingRef = useRef(false);
   const segIndexRef = useRef(0);
@@ -294,6 +308,11 @@ export default function VideoEditor({
             if (alive) setThumbnails(thumbs);
           }
         );
+
+        extractVideoAudioPeaks(recording.blob, thumbCtrl.signal).then((peaks) => {
+          if (!alive || !peaks.length) return;
+          setMediaInfo((prev) => (prev ? { ...prev, hasAudio: true, audioPeaks: peaks } : prev));
+        });
       })
       .catch((err) => {
         if (!alive) return;
@@ -305,8 +324,41 @@ export default function VideoEditor({
       alive = false;
       thumbCtrl.abort();
       URL.revokeObjectURL(objUrl);
+      for (const el of Object.values(sourceVideoElsRef.current)) {
+        el.pause();
+        el.removeAttribute("src");
+        el.load();
+      }
+      sourceVideoElsRef.current = {};
+      for (const src of Object.values(mediaSourcesRef.current)) {
+        if (src?.url) URL.revokeObjectURL(src.url);
+      }
+      mediaSourcesRef.current = {};
+      sourceGainMapRef.current = {};
     };
   }, [recording?.blob]);
+
+  const getVideoForSource = useCallback((sourceId) => {
+    const sid = sourceId || "primary";
+    if (sid === "primary") return videoRef.current;
+    if (sourceVideoElsRef.current[sid]) return sourceVideoElsRef.current[sid];
+    const meta = mediaSourcesRef.current[sid];
+    if (!meta?.url) return videoRef.current;
+    const el = document.createElement("video");
+    el.playsInline = true;
+    el.preload = "auto";
+    el.src = meta.url;
+    el.load();
+    sourceVideoElsRef.current[sid] = el;
+    return el;
+  }, []);
+
+  const pauseAllSourceVideos = useCallback((exceptSourceId = null) => {
+    if (exceptSourceId !== "primary") videoRef.current?.pause();
+    for (const [sid, el] of Object.entries(sourceVideoElsRef.current)) {
+      if (sid !== exceptSourceId) el.pause();
+    }
+  }, []);
 
   // Clean up AudioContext on unmount
   useEffect(() => {
@@ -332,8 +384,9 @@ export default function VideoEditor({
     el.load();
   }, [activeEdl.audio?.extraTrack?.url]);
 
-  const ensureAudioGraph = useCallback(async () => {
-    const video = videoRef.current;
+  const ensureAudioGraph = useCallback(async (targetSourceId = "primary") => {
+    const sid = targetSourceId || "primary";
+    const video = getVideoForSource(sid);
     if (!video) return;
     const needsBoostOrFade =
       (activeEdl.audio?.volume ?? 1) > 1 ||
@@ -344,7 +397,8 @@ export default function VideoEditor({
     if (audioCtxRef.current?.state === "suspended") {
       await audioCtxRef.current.resume().catch(() => {});
     }
-    if (mediaSourceConnectedRef.current || !needsBoostOrFade) return;
+    const alreadyConnected = sid === "primary" ? mediaSourceConnectedRef.current : Boolean(sourceGainMapRef.current[sid]);
+    if (alreadyConnected || (!needsBoostOrFade && !audioCtxRef.current)) return;
 
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
@@ -359,12 +413,15 @@ export default function VideoEditor({
       src.connect(gain);
       gain.connect(ctx.destination);
       audioCtxRef.current = ctx;
-      gainNodeRef.current = gain;
-      mediaSourceConnectedRef.current = true;
+      sourceGainMapRef.current[sid] = gain;
+      if (sid === "primary") {
+        gainNodeRef.current = gain;
+        mediaSourceConnectedRef.current = true;
+      }
     } catch {
       // Fallback to native <video> volume if MediaElementSource fails
     }
-  }, [activeEdl.audio?.volume, activeEdl.audio?.fadeIn, activeEdl.audio?.fadeOut, activeSegments]);
+  }, [activeEdl.audio?.volume, activeEdl.audio?.fadeIn, activeEdl.audio?.fadeOut, activeSegments, getVideoForSource]);
 
   const syncExtraAudioAt = useCallback(
     (tEdited, playNow = false) => {
@@ -404,8 +461,9 @@ export default function VideoEditor({
 
   const updateLiveAudioGain = useCallback(
     (tEdited) => {
-      const video = videoRef.current;
       const mappedSeg = editedTimeToSource(activeSegments, tEdited)?.segment;
+      const activeSid = mappedSeg?.sourceId || "primary";
+      const video = getVideoForSource(activeSid);
       const segMuted = Boolean(mappedSeg?.muted);
       const rawSegVol = mappedSeg?.volume ?? 1;
       const segVol = segMuted ? 0 : Math.max(0, Math.min(2, Number.isFinite(Number(rawSegVol)) ? Number(rawSegVol) : 1));
@@ -435,8 +493,9 @@ export default function VideoEditor({
       const safeGain = Number.isFinite(gain) ? Math.max(0, gain) : 1;
 
       const ctxRunning = audioCtxRef.current?.state === "running";
-      if (gainNodeRef.current && ctxRunning) {
-        gainNodeRef.current.gain.setValueAtTime(safeGain, audioCtxRef.current.currentTime);
+      const activeGainNode = sourceGainMapRef.current[activeSid] || (activeSid === "primary" ? gainNodeRef.current : null);
+      if (activeGainNode && ctxRunning) {
+        activeGainNode.gain.setValueAtTime(safeGain, audioCtxRef.current.currentTime);
         if (video) {
           video.muted = false;
           video.volume = 1;
@@ -444,6 +503,14 @@ export default function VideoEditor({
       } else if (video) {
         video.muted = effMuted;
         video.volume = Math.max(0, Math.min(1, safeGain));
+      }
+
+      // Keep inactive source video elements silent
+      if (activeSid !== "primary" && videoRef.current) {
+        videoRef.current.muted = true;
+      }
+      for (const [sid, el] of Object.entries(sourceVideoElsRef.current)) {
+        if (sid !== activeSid) el.muted = true;
       }
 
       const extraAudio = extraAudioRef.current;
@@ -455,7 +522,7 @@ export default function VideoEditor({
         extraAudio.volume = Math.max(0, Math.min(1, safePreviewVol * safeExtraVol));
       }
     },
-    [previewMuted, previewVolume, activeEdl.audio, activeSegments, editedDuration]
+    [previewMuted, previewVolume, activeEdl.audio, activeSegments, editedDuration, getVideoForSource]
   );
 
   // Sync live volume/mute changes immediately even mid-playback
@@ -465,10 +532,87 @@ export default function VideoEditor({
 
   const drawCurrentFrame = useCallback(
     (tEdited, tSource) => {
-      const video = videoRef.current;
+      const layouts = getSegmentLayouts(activeSegments);
+      const mapped = editedTimeToSource(activeSegments, tEdited);
+      const sid = mapped.segment?.sourceId || "primary";
+      const video = getVideoForSource(sid);
       const canvas = canvasRef.current;
       if (!video || !canvas || video.readyState < 2) return;
       const ctx = canvas.getContext("2d", { alpha: false });
+
+      let transitionBlend = null;
+      const activeTr = !isEditingCropBounds ? findActiveTransitionAtTime(layouts, tEdited) : null;
+      if (activeTr) {
+        const fromSid = activeTr.prevSeg.sourceId || "primary";
+        const toSid = activeTr.nextSeg.sourceId || "primary";
+        const fromVid = getVideoForSource(fromSid);
+        const toVid = getVideoForSource(toSid);
+
+        if (fromSid !== toSid && fromVid?.readyState >= 2 && toVid?.readyState >= 2) {
+          transitionBlend = {
+            fromSource: fromVid,
+            fromW: fromVid.videoWidth || mediaInfo?.width || 1280,
+            fromH: fromVid.videoHeight || mediaInfo?.height || 720,
+            toSource: toVid,
+            toW: toVid.videoWidth || mediaInfo?.width || 1280,
+            toH: toVid.videoHeight || mediaInfo?.height || 720,
+            type: activeTr.type,
+            direction: activeTr.direction,
+            progress: activeTr.progress,
+          };
+        } else if (fromSid === toSid) {
+          // For same-source cuts, capture outgoing frame onto scratch canvas before seam, then blend after seam
+          if (tEdited < activeTr.seamTime && fromVid?.readyState >= 2) {
+            if (!transitionFromCanvasRef.current) {
+              transitionFromCanvasRef.current = document.createElement("canvas");
+            }
+            const sc = transitionFromCanvasRef.current;
+            const fw = fromVid.videoWidth || mediaInfo?.width || 1280;
+            const fh = fromVid.videoHeight || mediaInfo?.height || 720;
+            if (sc.width !== fw || sc.height !== fh) {
+              sc.width = fw;
+              sc.height = fh;
+            }
+            sc.getContext("2d", { alpha: false })?.drawImage(fromVid, 0, 0, fw, fh);
+            transitionSnapshotSeamRef.current = activeTr.seamIndex;
+          }
+          if (activeTr.type === "dip-to-black") {
+            const curSrc = tEdited < activeTr.seamTime ? fromVid : toVid;
+            if (curSrc?.readyState >= 2) {
+              transitionBlend = {
+                fromSource: curSrc,
+                fromW: curSrc.videoWidth || mediaInfo?.width || 1280,
+                fromH: curSrc.videoHeight || mediaInfo?.height || 720,
+                toSource: curSrc,
+                toW: curSrc.videoWidth || mediaInfo?.width || 1280,
+                toH: curSrc.videoHeight || mediaInfo?.height || 720,
+                type: "dip-to-black",
+                direction: activeTr.direction,
+                progress: activeTr.progress,
+              };
+            }
+          } else if (
+            tEdited >= activeTr.seamTime &&
+            transitionSnapshotSeamRef.current === activeTr.seamIndex &&
+            transitionFromCanvasRef.current &&
+            toVid?.readyState >= 2
+          ) {
+            const sc = transitionFromCanvasRef.current;
+            transitionBlend = {
+              fromSource: sc,
+              fromW: sc.width,
+              fromH: sc.height,
+              toSource: toVid,
+              toW: toVid.videoWidth || mediaInfo?.width || 1280,
+              toH: toVid.videoHeight || mediaInfo?.height || 720,
+              type: activeTr.type,
+              direction: activeTr.direction,
+              progress: activeTr.progress,
+            };
+          }
+        }
+      }
+
       renderCompositeFrame({
         ctx,
         source: video,
@@ -479,22 +623,37 @@ export default function VideoEditor({
         edl: activeEdl,
         editedTime: tEdited,
         sourceTime: tSource,
-        cursorEvents: mediaInfo?.cursorEvents,
+        cursorEvents: sid === "primary" ? mediaInfo?.cursorEvents : null,
         skipCrop: isEditingCropBounds,
+        transitionBlend,
       });
     },
-    [activeEdl, mediaInfo, isEditingCropBounds]
+    [activeEdl, activeSegments, mediaInfo, isEditingCropBounds, getVideoForSource]
   );
 
   const seekToEditedTime = useCallback(
     async (targetEditedTime) => {
-      const video = videoRef.current;
       const mapped = editedTimeToSource(activeSegments, targetEditedTime);
+      const sid = mapped.segment?.sourceId || "primary";
+      const video = getVideoForSource(sid);
       setEditedTime(mapped.clampedEditedTime);
       segIndexRef.current = Math.max(0, mapped.segmentIndex);
       if (!video || !sourceUrl) return;
+      pauseAllSourceVideos(sid);
       seekingRef.current = true;
       try {
+        if (video.readyState < 1) {
+          await new Promise((resolve) => {
+            const done = () => {
+              video.removeEventListener("loadeddata", done);
+              video.removeEventListener("error", done);
+              resolve();
+            };
+            video.addEventListener("loadeddata", done);
+            video.addEventListener("error", done);
+            setTimeout(done, 1500);
+          });
+        }
         await seekVideo(video, mapped.sourceTime);
         syncExtraAudioAt(mapped.clampedEditedTime, false);
         drawCurrentFrame(mapped.clampedEditedTime, mapped.sourceTime);
@@ -502,15 +661,17 @@ export default function VideoEditor({
         seekingRef.current = false;
       }
     },
-    [activeSegments, sourceUrl, drawCurrentFrame, syncExtraAudioAt]
+    [activeSegments, sourceUrl, drawCurrentFrame, syncExtraAudioAt, getVideoForSource, pauseAllSourceVideos]
   );
 
   // Redraw when EDL or canvas dimensions change while paused
   useEffect(() => {
     if (loadingMedia || isPlayingRef.current) return;
     const mapped = editedTimeToSource(activeSegments, editedTime);
-    if (videoRef.current && videoRef.current.readyState >= 2) {
-      if (Math.abs(videoRef.current.currentTime - mapped.sourceTime) > 0.04) {
+    const sid = mapped.segment?.sourceId || "primary";
+    const vid = getVideoForSource(sid);
+    if (vid && vid.readyState >= 2) {
+      if (Math.abs(vid.currentTime - mapped.sourceTime) > 0.04) {
         seekToEditedTime(mapped.clampedEditedTime);
       } else {
         drawCurrentFrame(mapped.clampedEditedTime, mapped.sourceTime);
@@ -526,27 +687,27 @@ export default function VideoEditor({
     Promise.all(overlays.map((t) => ensureFontLoaded(t.fontFamily, t.fontWeight, t.fontStyle))).then(() => {
       if (!alive || loadingMedia || isPlayingRef.current) return;
       const mapped = editedTimeToSource(activeSegments, editedTime);
-      if (videoRef.current && videoRef.current.readyState >= 2) {
+      const vid = getVideoForSource(mapped.segment?.sourceId || "primary");
+      if (vid && vid.readyState >= 2) {
         drawCurrentFrame(mapped.clampedEditedTime, mapped.sourceTime);
       }
     });
     return () => {
       alive = false;
     };
-  }, [activeEdl.textOverlays, activeSegments, editedTime, loadingMedia, drawCurrentFrame]);
+  }, [activeEdl.textOverlays, activeSegments, editedTime, loadingMedia, drawCurrentFrame, getVideoForSource]);
 
   const stopPlayback = useCallback(() => {
     isPlayingRef.current = false;
     setIsPlaying(false);
     cancelAnimationFrame(rafRef.current);
-    videoRef.current?.pause();
+    pauseAllSourceVideos(null);
     extraAudioRef.current?.pause();
-  }, []);
+  }, [pauseAllSourceVideos]);
 
   const startPlayback = useCallback(
     async (fromEditedTime) => {
-      const video = videoRef.current;
-      if (!video || !activeSegments.length) return;
+      if (!activeSegments.length) return;
 
       const startAt =
         typeof fromEditedTime === "number"
@@ -556,13 +717,18 @@ export default function VideoEditor({
           : editedTime;
 
       const mapped = editedTimeToSource(activeSegments, startAt);
+      const startSid = mapped.segment?.sourceId || "primary";
+      const video = getVideoForSource(startSid);
+      if (!video) return;
+
       segIndexRef.current = Math.max(0, mapped.segmentIndex);
       setEditedTime(mapped.clampedEditedTime);
+      pauseAllSourceVideos(startSid);
 
       // Prime user-activated media playback synchronously BEFORE awaiting async seekVideo/resume
       updateLiveAudioGain(mapped.clampedEditedTime);
       syncExtraAudioAt(mapped.clampedEditedTime, true);
-      await ensureAudioGraph();
+      await ensureAudioGraph(startSid);
       await seekVideo(video, mapped.sourceTime);
       video.playbackRate = mapped.segment?.speed || 1;
       updateLiveAudioGain(mapped.clampedEditedTime);
@@ -571,14 +737,20 @@ export default function VideoEditor({
       isPlayingRef.current = true;
       setIsPlaying(true);
 
+      const preSeekedSeams = new Set();
+
       const loop = async () => {
         if (!isPlayingRef.current) return;
-        const vid = videoRef.current;
-        if (!vid) return;
 
         const curLayouts = getSegmentLayouts(activeSegments);
         const curSeg = curLayouts[segIndexRef.current];
         if (!curSeg) {
+          stopPlayback();
+          return;
+        }
+        const curSid = curSeg.sourceId || "primary";
+        const vid = getVideoForSource(curSid);
+        if (!vid) {
           stopPlayback();
           return;
         }
@@ -589,21 +761,42 @@ export default function VideoEditor({
         }
 
         const srcT = vid.currentTime;
+        const localEst = Math.max(0, Math.min(curSeg.duration, (srcT - curSeg.sourceStart) / segSpeed));
+        const editedEst = curSeg.editedStart + localEst;
+        const upcomingTr = findActiveTransitionAtTime(curLayouts, editedEst + 0.15);
+        if (upcomingTr && !preSeekedSeams.has(upcomingTr.seamIndex)) {
+          const nextSid = upcomingTr.nextSeg.sourceId || "primary";
+          if (nextSid !== curSid) {
+            preSeekedSeams.add(upcomingTr.seamIndex);
+            const nextVid = getVideoForSource(nextSid);
+            if (nextVid) {
+              seekVideo(nextVid, upcomingTr.nextSeg.sourceStart).catch(() => {});
+            }
+          }
+        }
         if (!seekingRef.current && (srcT >= curSeg.sourceEnd - 0.025 * segSpeed || vid.ended)) {
           const nextIdx = segIndexRef.current + 1;
           if (nextIdx < curLayouts.length) {
             segIndexRef.current = nextIdx;
             const nextSeg = curLayouts[nextIdx];
+            const nextSid = nextSeg.sourceId || "primary";
+            const nextVid = getVideoForSource(nextSid);
             seekingRef.current = true;
             vid.pause();
-            await seekVideo(vid, nextSeg.sourceStart);
+            if (!nextVid) {
+              seekingRef.current = false;
+              stopPlayback();
+              return;
+            }
+            await ensureAudioGraph(nextSid);
+            await seekVideo(nextVid, nextSeg.sourceStart);
             seekingRef.current = false;
             if (!isPlayingRef.current) return;
-            vid.playbackRate = nextSeg.speed || 1;
-            await vid.play().catch(() => {});
+            nextVid.playbackRate = nextSeg.speed || 1;
             const nextEdited = nextSeg.editedStart;
-            setEditedTime(nextEdited);
             updateLiveAudioGain(nextEdited);
+            await nextVid.play().catch(() => {});
+            setEditedTime(nextEdited);
             syncExtraAudioAt(nextEdited, true);
             drawCurrentFrame(nextEdited, nextSeg.sourceStart);
             rafRef.current = requestAnimationFrame(loop);
@@ -642,6 +835,8 @@ export default function VideoEditor({
       syncExtraAudioAt,
       drawCurrentFrame,
       stopPlayback,
+      getVideoForSource,
+      pauseAllSourceVideos,
     ]
   );
 
@@ -700,6 +895,62 @@ export default function VideoEditor({
   }, [mediaInfo, stopPlayback, commitEdl]);
 
   // Split & Delete actions
+  const handleInsertClipAt = useCallback(
+    (insertIndex, clipData) => {
+      if (!clipData?.sourceId) return;
+      stopPlayback();
+      mediaSourcesRef.current[clipData.sourceId] = clipData;
+      getVideoForSource(clipData.sourceId);
+
+      const res = insertSegmentAt(edl.segments, insertIndex, {
+        sourceId: clipData.sourceId,
+        sourceLabel: clipData.sourceLabel,
+        sourceDuration: clipData.duration,
+        sourceStart: 0,
+        sourceEnd: clipData.duration,
+        speed: 1,
+        muted: false,
+        volume: 1,
+        entryTransition: clipData.entryTransition || "none",
+        exitTransition: clipData.exitTransition || "none",
+        transitionDirection: clipData.transitionDirection || "left",
+        transitionDuration: clipData.transitionDuration ?? 0.5,
+      });
+      if (res.error) {
+        toast.error(res.error);
+        return;
+      }
+      setDraftSegments(null);
+      commitEdl((prev) => ({ ...prev, segments: res.segments }));
+      setSelectedSegmentId(res.createdId);
+      const insertedLayout = getSegmentLayouts(res.segments).find((s) => s.id === res.createdId);
+      if (insertedLayout) {
+        setTimeout(() => {
+          seekToEditedTime(insertedLayout.editedStart);
+        }, 60);
+      }
+      toast.success(`Inserted "${clipData.sourceLabel || "clip"}" into timeline`);
+    },
+    [stopPlayback, getVideoForSource, edl.segments, commitEdl, seekToEditedTime]
+  );
+
+  const handleApplySeamTransition = useCallback(
+    (seamIndex, transitionPatch) => {
+      stopPlayback();
+      setDraftSegments(null);
+      commitEdl((prev) => ({
+        ...prev,
+        segments: setSeamTransition(prev.segments, seamIndex, transitionPatch),
+      }));
+      toast.success(
+        transitionPatch?.type && transitionPatch.type !== "none"
+          ? `Applied ${transitionPatch.type} transition`
+          : "Transition removed (hard cut)"
+      );
+    },
+    [stopPlayback, commitEdl]
+  );
+
   const handleSplitAtPlayhead = useCallback(() => {
     stopPlayback();
     const res = splitSegmentAt(edl.segments, editedTime);
@@ -879,14 +1130,22 @@ export default function VideoEditor({
     if (!recording?.blob) return;
     setAiState((s) => ({ ...s, analyzing: true }));
     try {
-      const frames = await sampleVideoFramesForAi(recording.blob, activeSegments, 8);
-      const res = await api.post("/ai/analyze", {
-        duration: Math.max(0.5, editedDuration),
-        title: title || "Screen Recording",
-        tone: aiState.tone,
-        frames,
-      });
-      const beats = res.data?.beats || [];
+      const frames = await sampleVideoFramesForAi(recording.blob, activeSegments, 14);
+      const res = await api.post(
+        "/ai/analyze",
+        {
+          duration: Math.max(0.5, editedDuration),
+          title: title || "Screen Recording",
+          tone: aiState.tone,
+          transcriptHint: aiState.transcriptHint || "",
+          frames,
+        },
+        { timeout: 120000 }
+      );
+      const beats = res.data?.beats;
+      if (!Array.isArray(beats) || beats.length === 0) {
+        throw new Error("AI returned an empty script. Please try again.");
+      }
       const summary = res.data?.summary || "";
       setAiState((s) => ({
         ...s,
@@ -904,7 +1163,7 @@ export default function VideoEditor({
       setAiState((s) => ({ ...s, analyzing: false }));
       toast.error(err?.response?.data?.detail || errMsg(err));
     }
-  }, [recording?.blob, activeSegments, editedDuration, title, aiState.tone]);
+  }, [recording?.blob, activeSegments, editedDuration, title, aiState.tone, aiState.transcriptHint]);
 
   const handleAiChatRefine = useCallback(
     async (userPrompt) => {
@@ -913,14 +1172,21 @@ export default function VideoEditor({
       const nextMessages = [...aiState.messages, { role: "user", content: clean }];
       setAiState((s) => ({ ...s, chatting: true, messages: nextMessages }));
       try {
-        const res = await api.post("/ai/chat", {
-          duration: Math.max(0.5, editedDuration),
-          title: title || "Screen Recording",
-          beats: aiState.beats,
-          messages: nextMessages,
-          userPrompt: clean,
-        });
-        const updatedBeats = res.data?.beats || aiState.beats;
+        const res = await api.post(
+          "/ai/chat",
+          {
+            duration: Math.max(0.5, editedDuration),
+            title: title || "Screen Recording",
+            beats: aiState.beats,
+            messages: nextMessages,
+            userPrompt: clean,
+          },
+          { timeout: 90000 }
+        );
+        const updatedBeats = res.data?.beats;
+        if (!Array.isArray(updatedBeats) || updatedBeats.length === 0) {
+          throw new Error("AI returned an empty script update. Existing script preserved.");
+        }
         const reply = res.data?.reply || "Updated script.";
         setAiState((s) => ({
           ...s,
@@ -1382,6 +1648,10 @@ export default function VideoEditor({
                   if (nextSelectedId) setSelectedSegmentId(nextSelectedId);
                 }}
                 onSplitAtPlayhead={handleSplitAtPlayhead}
+                onOpenInsertClip={(idx) => setInsertModalIndex(idx)}
+                onOpenTransitionModal={(seamIndex, initialTransition) =>
+                  setTransitionModalState({ seamIndex, initialTransition })
+                }
                 onDeleteSelected={handleDeleteSelected}
                 onResetTrim={handleResetTrim}
                 onChangeSegmentSpeed={handleChangeSegmentSpeed}
@@ -1477,14 +1747,65 @@ export default function VideoEditor({
                 setDraftSegments(null);
                 commitEdl((prev) => ({ ...prev, segments: segs }));
               }}
+              onReorderSegments={(nextSegs, movedId, mode = "insert") => {
+                stopPlayback();
+                setDraftSegments(null);
+                commitEdl((prev) => ({ ...prev, segments: nextSegs }));
+                if (movedId) {
+                  setSelectedSegmentId(movedId);
+                  const movedLayout = getSegmentLayouts(nextSegs).find((s) => s.id === movedId);
+                  if (movedLayout) seekToEditedTime(movedLayout.editedStart);
+                }
+                toast.success(mode === "swap" ? "Swapped clips" : "Inserted clip into new position");
+              }}
               onSplitAtPlayhead={handleSplitAtPlayhead}
+              onOpenInsertClip={(idx) => setInsertModalIndex(idx)}
+              onOpenTransitionModal={(seamIndex, initialTransition) =>
+                setTransitionModalState({ seamIndex, initialTransition })
+              }
               onDeleteSelected={handleDeleteSelected}
               onResetAll={handleResetAll}
               canReset={history.past.length > 0}
               thumbnails={thumbnails}
               audio={activeEdl.audio}
               textOverlays={activeEdl.textOverlays}
+              selectedTextId={selectedTextId}
+              onSelectText={setSelectedTextId}
+              onChangeTextOverlays={(nextTexts) => {
+                if (isPlayingRef.current) stopPlayback();
+                draftTextsRef.current = nextTexts;
+                setDraftTexts(nextTexts);
+              }}
+              onCommitTextOverlays={() => {
+                const next = draftTextsRef.current;
+                if (!next) return;
+                draftTextsRef.current = null;
+                setDraftTexts(null);
+                commitEdl((prev) => ({ ...prev, textOverlays: next }));
+              }}
+              onSelectTextTool={() => {
+                setActiveTool("text");
+                setInspectorOpen(true);
+              }}
               blurRegions={activeEdl.blurRegions}
+              selectedBlurId={selectedBlurId}
+              onSelectBlur={setSelectedBlurId}
+              onChangeBlurRegions={(nextBlurs) => {
+                if (isPlayingRef.current) stopPlayback();
+                draftBlursRef.current = nextBlurs;
+                setDraftBlurs(nextBlurs);
+              }}
+              onCommitBlurRegions={() => {
+                const next = draftBlursRef.current;
+                if (!next) return;
+                draftBlursRef.current = null;
+                setDraftBlurs(null);
+                commitEdl((prev) => ({ ...prev, blurRegions: next }));
+              }}
+              onSelectBlurTool={() => {
+                setActiveTool("blur");
+                setInspectorOpen(true);
+              }}
               effectSegments={activeEdl.effectSegments}
               selectedEffectId={selectedEffectId}
               onSelectEffect={setSelectedEffectId}
@@ -1521,10 +1842,25 @@ export default function VideoEditor({
         open={exportOpen}
         onClose={() => setExportOpen(false)}
         sourceBlob={recording.blob}
+        mediaSources={mediaSourcesRef.current}
         mediaInfo={mediaInfo}
         edl={activeEdl}
         title={title}
         onSavedToLibrary={onSavedToLibrary}
+      />
+      <InsertClipModal
+        open={insertModalIndex !== null}
+        insertIndex={insertModalIndex ?? activeSegments.length}
+        totalClips={activeSegments.length}
+        onClose={() => setInsertModalIndex(null)}
+        onInsertClip={handleInsertClipAt}
+      />
+      <TransitionModal
+        open={transitionModalState !== null}
+        seamIndex={transitionModalState?.seamIndex ?? 0}
+        initialTransition={transitionModalState?.initialTransition}
+        onClose={() => setTransitionModalState(null)}
+        onApply={handleApplySeamTransition}
       />
     </section>
   );

@@ -10,16 +10,16 @@ export const AI_VOICE_OPTIONS = [
   { id: "Fenrir", label: "Fenrir (Bold)" },
 ];
 
-export async function sampleVideoFramesForAi(sourceBlob, segments, maxFrames = 8) {
+export async function sampleVideoFramesForAi(sourceBlob, segments, maxFrames = 14) {
   if (!sourceBlob) return [];
   const totalEdited = Math.max(0.2, getEditedDuration(segments));
-  const count = Math.max(1, Math.min(maxFrames, Math.ceil(totalEdited / 3)));
+  const count = Math.max(2, Math.min(maxFrames, Math.ceil(totalEdited / 2)));
 
   const url = URL.createObjectURL(sourceBlob);
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
-  video.preload = "auto";
+  video.preload = "metadata";
 
   try {
     await new Promise((resolve, reject) => {
@@ -40,8 +40,8 @@ export async function sampleVideoFramesForAi(sourceBlob, segments, maxFrames = 8
       video.src = url;
     });
 
-    const w = Math.min(480, video.videoWidth || 480);
-    const h = Math.max(120, Math.round((w * (video.videoHeight || 270)) / Math.max(1, video.videoWidth || 480)));
+    const w = Math.min(960, video.videoWidth || 960);
+    const h = Math.max(180, Math.round((w * (video.videoHeight || 540)) / Math.max(1, video.videoWidth || 960)));
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
@@ -56,7 +56,7 @@ export async function sampleVideoFramesForAi(sourceBlob, segments, maxFrames = 8
       ctx.drawImage(video, 0, 0, w, h);
       frames.push({
         time: Number(editedTime.toFixed(2)),
-        dataUrl: canvas.toDataURL("image/jpeg", 0.7),
+        dataUrl: canvas.toDataURL("image/jpeg", 0.82),
       });
     }
     return frames;

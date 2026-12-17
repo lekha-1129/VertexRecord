@@ -24,6 +24,23 @@ router = APIRouter(prefix="/api/ai", tags=["ai"])
 
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 TTS_SAMPLE_RATE = 24000
+TEXT_FALLBACK_MODELS = [
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-flash-lite-latest",
+]
+TTS_FALLBACK_MODELS = [
+    "gemini-3.1-flash-tts-preview",
+    "gemini-3.8-flash-tts",
+    "gemini-3.8-flash-lite-tts",
+]
+
+
+def _redact_api_key(text: str, key: str) -> str:
+    cleaned = re.sub(r"([?&]key=)[^&\s\"']+", r"\1[REDACTED]", str(text or ""))
+    if key:
+        cleaned = cleaned.replace(key, "[REDACTED]")
+    return cleaned
 
 
 class FrameSample(BaseModel):
@@ -106,13 +123,55 @@ def _call_gemini(model: str, payload: dict, timeout: int = 90, max_retries: int 
                     if delay <= 25.0:
                         time.sleep(delay)
                         continue
+            elif exc.code in (500, 502, 503, 504) and attempt < max_retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
 
+            status_out = 429 if exc.code == 429 else (503 if exc.code == 503 else 502)
             raise HTTPException(
-                status_code=429 if exc.code == 429 else 502,
-                detail=f"Gemini API error: {detail}",
+                status_code=status_out,
+                detail=f"Gemini API error: {_redact_api_key(detail, key)}",
             )
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Gemini request failed: {exc}")
+            if attempt < max_retries:
+                time.sleep(1.0)
+                continue
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gemini request failed: {_redact_api_key(str(exc), key)}",
+            )
+
+
+def _call_gemini_with_fallback(
+    models: list[str],
+    payload: dict,
+    timeout: int = 90,
+    validate_resp=None,
+):
+    """Try primary Gemini model, falling back automatically on 503/429 high-demand spikes."""
+    seen: list[str] = []
+    for m in models:
+        clean = (m or "").strip()
+        if clean and clean not in seen:
+            seen.append(clean)
+
+    last_exc: HTTPException | None = None
+    for idx, model_name in enumerate(seen):
+        try:
+            retries = 1 if idx < len(seen) - 1 else 2
+            resp = _call_gemini(model_name, payload, timeout=timeout, max_retries=retries)
+            return validate_resp(resp) if validate_resp is not None else resp
+        except HTTPException as exc:
+            last_exc = exc
+            if exc.status_code in (429, 502, 503) and idx < len(seen) - 1:
+                logging.getLogger(__name__).warning(
+                    "Model %s unavailable (%s); trying fallback model", model_name, exc.status_code
+                )
+                continue
+            raise
+    if last_exc is not None:
+        raise last_exc
+    raise HTTPException(status_code=503, detail="No Gemini models configured.")
 
 
 def _extract_json_text(resp: dict) -> dict:
@@ -128,19 +187,34 @@ def _extract_json_text(resp: dict) -> dict:
         if text.startswith("json"):
             text = text[4:].strip()
     try:
-        return json.loads(text)
+        parsed = json.loads(text)
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=502, detail=f"Failed to parse AI JSON: {exc}")
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=502, detail="AI response JSON must be an object.")
+    return parsed
 
 
 def _normalize_beats(raw_beats: list, duration: float) -> list[dict]:
     out = []
-    for idx, b in enumerate(raw_beats or []):
+    if not isinstance(raw_beats, list):
+        return out
+    for idx, b in enumerate(raw_beats):
+        if not isinstance(b, dict):
+            continue
         narration = str(b.get("narration") or "").strip()
         if not narration:
             continue
-        start = max(0.0, min(duration - 0.2, float(b.get("startTime", 0))))
-        end = max(start + 0.3, min(duration, float(b.get("endTime", start + 3.0))))
+        try:
+            raw_start = float(b.get("startTime", 0))
+        except (TypeError, ValueError):
+            raw_start = 0.0
+        try:
+            raw_end = float(b.get("endTime", raw_start + 3.0))
+        except (TypeError, ValueError):
+            raw_end = raw_start + 3.0
+        start = max(0.0, min(duration - 0.2, raw_start))
+        end = max(min(duration, start + 0.3), min(duration, raw_end))
         out.append(
             {
                 "id": str(b.get("id") or f"beat-{idx + 1}"),
@@ -169,46 +243,59 @@ def _data_url_to_inline_part(frame: FrameSample) -> dict | None:
 @router.post("/analyze")
 def analyze_video(req: AnalyzeRequest):
     parts = []
+    target_beats = "2 to 3" if req.duration < 25 else "3 to 5"
     prompt = (
-        f"You are a professional video scriptwriter analyzing a {req.duration:.1f}-second screen recording "
-        f"titled '{req.title}'. Tone: {req.tone}.\n"
-        "Look at the sampled frames (with timestamps) and generate a cohesive, natural voiceover script "
-        "broken into 2 to 3 concise timestamped beats covering 0s to the end of the video.\n"
+        f"You are an expert product/demo voiceover scriptwriter analyzing a {req.duration:.1f}-second screen recording.\n"
+        f"Video title (reference only — rely on what is actually visible in the frames): '{req.title}'.\n"
+        f"Requested tone: {req.tone}.\n\n"
+        "Carefully inspect the text, UI, URLs, code, menus, charts, and visual changes across ALL sampled frames "
+        "(each labeled with its exact video timestamp).\n"
+        "CRITICAL RULES:\n"
+        "1. Narrate the ACTUAL subject, screens, websites, apps, code, or actions shown in the video — NOT generic filler "
+        "about 'this screen recording' or 'the recording controls'.\n"
+        "2. If the very first or very last frame briefly shows the screen-recorder app starting/stopping while the rest of "
+        "the frames show a different app, website, or task, focus your script on the main content shown on screen.\n"
+        "3. Name specific visible elements (headings, tabs, buttons, pages, tools, or workflows) accurately.\n"
+        f"4. Break the script into {target_beats} cohesive timestamped beats covering 0s to {req.duration:.1f}s, "
+        "aligning each beat's startTime to the timestamp where that screen/step appears.\n"
+        "5. Keep each beat's narration natural, spoken-style, and short enough to fit inside its [startTime, endTime] window.\n\n"
         "Return ONLY valid JSON matching:\n"
-        '{"summary": "1-2 sentence overview", "beats": [{"id": "beat-1", "startTime": 0, "endTime": 4.5, '
-        '"narration": "Spoken voiceover line", "caption": "Optional short title"}]}\n'
-        "Ensure each beat's narration fits comfortably inside its [startTime, endTime] window."
+        '{"summary": "1-2 sentence overview of what is shown on screen", '
+        '"beats": [{"id": "beat-1", "startTime": 0, "endTime": 4.5, '
+        '"narration": "Specific spoken voiceover line about what is happening on screen", '
+        '"caption": "Short on-screen topic label"}]}'
     )
     if req.transcriptHint.strip():
-        prompt += f"\nExisting audio/context hint: {req.transcriptHint.strip()}"
+        prompt += f"\nCreator context hint: {req.transcriptHint.strip()}"
     parts.append({"text": prompt})
 
-    for frame in req.frames[:10]:
+    for frame in req.frames[:16]:
         parts.append({"text": f"Frame at {frame.time:.2f}s:"})
         inline = _data_url_to_inline_part(frame)
         if inline:
             parts.append(inline)
 
-    resp = _call_gemini(
-        settings.GEMINI_MODEL,
+    def _parse_and_validate_analyze(resp: dict) -> dict:
+        parsed = _extract_json_text(resp)
+        beats = _normalize_beats(parsed.get("beats"), req.duration)
+        if not beats:
+            raise HTTPException(
+                status_code=502,
+                detail="AI returned an empty or incomplete script. Please try again.",
+            )
+        summary = str(parsed.get("summary") or "").strip()
+        if not summary:
+            summary = beats[0]["caption"] or beats[0]["narration"]
+        return {"summary": summary, "beats": beats}
+
+    return _call_gemini_with_fallback(
+        [settings.GEMINI_MODEL, *TEXT_FALLBACK_MODELS],
         {
             "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4},
         },
+        validate_resp=_parse_and_validate_analyze,
     )
-    parsed = _extract_json_text(resp)
-    beats = _normalize_beats(parsed.get("beats"), req.duration)
-    if not beats:
-        beats = [
-            {
-                "id": "beat-1",
-                "startTime": 0.0,
-                "endTime": round(min(req.duration, 4.0), 2),
-                "narration": f"Welcome to {req.title}.",
-                "caption": req.title,
-            }
-        ]
-    return {"summary": str(parsed.get("summary") or "").strip(), "beats": beats}
 
 
 @router.post("/chat")
@@ -226,19 +313,30 @@ def refine_script_chat(req: ChatRequest):
         '{"reply": "Brief explanation of changes", "beats": [{"id": "beat-1", "startTime": 0, "endTime": 4.5, "narration": "...", "caption": "..."}]}'
     )
 
-    resp = _call_gemini(
-        settings.GEMINI_MODEL,
+    def _parse_and_validate_chat(resp: dict) -> dict:
+        parsed = _extract_json_text(resp)
+        beats = _normalize_beats(parsed.get("beats"), req.duration)
+        if not beats:
+            raise HTTPException(
+                status_code=502,
+                detail="AI returned an empty or incomplete script update.",
+            )
+        reply = str(parsed.get("reply") or "").strip()
+        if not reply:
+            raise HTTPException(
+                status_code=502,
+                detail="AI returned an incomplete chat reply.",
+            )
+        return {"reply": reply, "beats": beats}
+
+    return _call_gemini_with_fallback(
+        [settings.GEMINI_MODEL, *TEXT_FALLBACK_MODELS],
         {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4},
         },
+        validate_resp=_parse_and_validate_chat,
     )
-    parsed = _extract_json_text(resp)
-    beats = _normalize_beats(parsed.get("beats"), req.duration)
-    return {
-        "reply": str(parsed.get("reply") or "Updated your script.").strip(),
-        "beats": beats or [b.model_dump() for b in req.beats],
-    }
 
 
 _gemini_tts_blocked_until: float = 0.0
@@ -256,15 +354,24 @@ def _synthesize_gemini_tts_pcm(text: str, voice_name: str) -> bytes:
             },
         },
     }
-    resp = _call_gemini(settings.GEMINI_TTS_MODEL, payload, timeout=90, max_retries=2)
-    candidates = resp.get("candidates") or []
-    for cand in candidates:
-        for part in cand.get("content", {}).get("parts", []):
-            inline = part.get("inlineData") or {}
-            b64 = inline.get("data")
-            if b64:
-                return base64.b64decode(b64)
-    raise HTTPException(status_code=502, detail="Gemini TTS did not return audio data.")
+    def _extract_audio_bytes(resp: dict) -> bytes:
+        candidates = resp.get("candidates") or []
+        for cand in candidates:
+            for part in cand.get("content", {}).get("parts", []):
+                inline = part.get("inlineData") or {}
+                b64 = inline.get("data")
+                if b64:
+                    raw = base64.b64decode(b64)
+                    if raw:
+                        return raw
+        raise HTTPException(status_code=502, detail="Gemini TTS did not return audio data.")
+
+    return _call_gemini_with_fallback(
+        [settings.GEMINI_TTS_MODEL, *TTS_FALLBACK_MODELS],
+        payload,
+        timeout=90,
+        validate_resp=_extract_audio_bytes,
+    )
 
 
 def _synthesize_system_tts_pcm(text: str, voice_name: str) -> bytes:

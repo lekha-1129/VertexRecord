@@ -5,6 +5,9 @@ const ASPECT_MAP = {
   "16:9": 16 / 9,
   "4:3": 4 / 3,
   "1:1": 1,
+  "9:16": 9 / 16,
+  "4:5": 4 / 5,
+  "21:9": 21 / 9,
 };
 
 export default function PreviewOverlays({
@@ -81,10 +84,40 @@ export default function PreviewOverlays({
           height: Number(Math.max(0.08, newH).toFixed(4)),
         });
       } else if (drag.kind === "text-move") {
+        let nextX = Math.max(0.05, Math.min(0.95, nx - (drag.offsetX || 0)));
+        let nextY = Math.max(0.06, Math.min(0.94, ny - (drag.offsetY || 0)));
+        let snapX = null;
+        let snapY = null;
+        if (!e.altKey) {
+          for (const gx of [0.08, 0.5, 0.92]) {
+            if (Math.abs(nextX - gx) <= 0.02) {
+              nextX = gx;
+              snapX = gx;
+              break;
+            }
+          }
+          for (const gy of [0.08, 0.5, 0.92]) {
+            if (Math.abs(nextY - gy) <= 0.02) {
+              nextY = gy;
+              snapY = gy;
+              break;
+            }
+          }
+        }
+        setDrag((prev) => (prev ? { ...prev, snapX, snapY } : null));
         onUpdateTextDraft(drag.id, {
-          x: Number(Math.max(0.05, Math.min(0.95, nx)).toFixed(3)),
-          y: Number(Math.max(0.06, Math.min(0.94, ny)).toFixed(3)),
+          x: Number(nextX.toFixed(3)),
+          y: Number(nextY.toFixed(3)),
         });
+      } else if (drag.kind === "text-scale") {
+        const dist = Math.hypot(nx - drag.centerX, ny - drag.centerY);
+        const ratio = dist / Math.max(0.03, drag.initialDist);
+        const nextSize = Math.max(12, Math.min(140, Math.round(drag.initialFontSize * ratio)));
+        onUpdateTextDraft(drag.id, { fontSize: nextSize });
+      } else if (drag.kind === "text-width") {
+        const halfW = Math.max(0.08, Math.min(0.475, Math.abs(nx - drag.centerX)));
+        const nextBoxW = Number(Math.max(0.16, Math.min(0.95, halfW * 2)).toFixed(3));
+        onUpdateTextDraft(drag.id, { boxWidth: nextBoxW });
       } else if (drag.kind === "blur-move") {
         const dx = nx - drag.startX;
         const dy = ny - drag.startY;
@@ -109,7 +142,7 @@ export default function PreviewOverlays({
     const onUp = () => {
       if (drag.kind === "crop-move" || drag.kind === "crop-resize") {
         onCommitCrop();
-      } else if (drag.kind === "text-move") {
+      } else if (drag.kind === "text-move" || drag.kind === "text-scale" || drag.kind === "text-width") {
         onCommitText();
       } else if (drag.kind === "blur-move" || drag.kind === "blur-resize") {
         onCommitBlur();
@@ -277,30 +310,112 @@ export default function PreviewOverlays({
     );
   }
 
-  // Interactive text drag mode
-  if (activeTool === "text" && activeTexts.length > 0) {
+  // Interactive text drag & Canva-style resize mode
+  const hasSelectedActiveText = activeTexts.some((t) => t.id === selectedTextId);
+  if ((activeTool === "text" || hasSelectedActiveText) && activeTexts.length > 0) {
     return (
       <div ref={overlayRef} className="pointer-events-none absolute inset-0 z-20 select-none">
+        {drag?.kind === "text-move" && drag.snapX != null && (
+          <div
+            style={{ left: `${drag.snapX * 100}%` }}
+            className="pointer-events-none absolute inset-y-0 w-px bg-[#FACC15]/80"
+          />
+        )}
+        {drag?.kind === "text-move" && drag.snapY != null && (
+          <div
+            style={{ top: `${drag.snapY * 100}%` }}
+            className="pointer-events-none absolute inset-x-0 h-px bg-[#FACC15]/80"
+          />
+        )}
         {activeTexts.map((t) => {
           const selected = t.id === selectedTextId;
+          const fontSize = Number(t.fontSize) || 32;
+          const approxWidthPct = t.boxWidth
+            ? t.boxWidth * 100
+            : Math.min(88, Math.max(18, ((t.text || "Text").length * fontSize * 0.55) / 12.8));
+          const approxHeightPct = Math.min(55, Math.max(9, (fontSize * 1.9) / 7.2));
+
           return (
-            <button
+            <div
               key={t.id}
-              type="button"
-              style={{ left: `${t.x * 100}%`, top: `${t.y * 100}%` }}
+              style={{
+                left: `${t.x * 100}%`,
+                top: `${t.y * 100}%`,
+                width: `${approxWidthPct}%`,
+                minHeight: `${approxHeightPct}%`,
+              }}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onSelectText(t.id);
-                setDrag({ kind: "text-move", id: t.id });
+                const { nx, ny } = getNormPos(e.clientX, e.clientY);
+                setDrag({
+                  kind: "text-move",
+                  id: t.id,
+                  offsetX: nx - t.x,
+                  offsetY: ny - t.y,
+                  snapX: null,
+                  snapY: null,
+                });
               }}
-              className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 cursor-move rounded-lg border px-2 py-1 text-[10px] font-bold backdrop-blur-xs ${
+              className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 cursor-move rounded border transition-colors ${
                 selected
-                  ? "border-[#F5D66E] bg-[#F5D66E]/85 text-[#080808] shadow-lg"
-                  : "border-white/40 bg-black/50 text-slate-200"
+                  ? "border-[#FACC15] bg-[#FACC15]/10 shadow-[0_0_0_1px_rgba(250,204,21,0.35)]"
+                  : "border-white/35 bg-black/20 hover:border-[#FACC15]/70"
               }`}
+              title="Drag to move · Corner handles scale font · Side handles adjust width"
             >
-              Drag: {t.text.slice(0, 18) || "Text"}
-            </button>
+              {selected && (
+                <>
+                  {/* 4 Corner scale handles */}
+                  {[
+                    { id: "nw", cls: "-left-1.5 -top-1.5 cursor-nwse-resize" },
+                    { id: "ne", cls: "-right-1.5 -top-1.5 cursor-nesw-resize" },
+                    { id: "sw", cls: "-bottom-1.5 -left-1.5 cursor-nesw-resize" },
+                    { id: "se", cls: "-bottom-1.5 -right-1.5 cursor-nwse-resize" },
+                  ].map((corner) => (
+                    <button
+                      key={corner.id}
+                      type="button"
+                      aria-label={`Scale text (${corner.id})`}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        const { nx, ny } = getNormPos(e.clientX, e.clientY);
+                        setDrag({
+                          kind: "text-scale",
+                          id: t.id,
+                          centerX: t.x,
+                          centerY: t.y,
+                          initialDist: Math.max(0.03, Math.hypot(nx - t.x, ny - t.y)),
+                          initialFontSize: fontSize,
+                        });
+                      }}
+                      className={`absolute h-3 w-3 rounded-full border border-[#141414] bg-[#FACC15] shadow ${corner.cls}`}
+                    />
+                  ))}
+
+                  {/* Left & Right width handles */}
+                  {[
+                    { id: "w", cls: "-left-1 top-1/2 -translate-y-1/2" },
+                    { id: "e", cls: "-right-1 top-1/2 -translate-y-1/2" },
+                  ].map((side) => (
+                    <button
+                      key={side.id}
+                      type="button"
+                      aria-label={`Resize text width (${side.id})`}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        setDrag({
+                          kind: "text-width",
+                          id: t.id,
+                          centerX: t.x,
+                        });
+                      }}
+                      className={`absolute h-5 w-2 cursor-ew-resize rounded-full border border-[#141414] bg-[#FACC15] shadow ${side.cls}`}
+                    />
+                  ))}
+                </>
+              )}
+            </div>
           );
         })}
       </div>

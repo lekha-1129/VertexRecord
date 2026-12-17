@@ -7,6 +7,7 @@ import {
   Copy,
   Crop,
   Droplets,
+  GripVertical,
   MousePointer,
   Play,
   Plus,
@@ -30,10 +31,13 @@ import {
   formatTimestamp,
   getEditedDuration,
   getSegmentLayouts,
+  getSegmentMaxDuration,
   moveSegmentById,
+  moveSegmentToIndex,
   nextId,
   normalizeSegmentSpeed,
   parseTimestamp,
+  swapSegmentsById,
   trimSegment,
   updateSegmentAudio,
 } from "../../editor/edl";
@@ -53,6 +57,7 @@ import {
   resolveFontWeight,
 } from "../../editor/fontCatalog";
 import { probeAudioFile } from "../../editor/mediaProbe";
+import { getTransitionPreset, resolveSeamTransition } from "../../editor/transitionCatalog";
 import { Button } from "../ui";
 
 const CROP_ASPECTS = [
@@ -60,6 +65,9 @@ const CROP_ASPECTS = [
   { id: "16:9", label: "16:9", ratio: 16 / 9 },
   { id: "4:3", label: "4:3", ratio: 4 / 3 },
   { id: "1:1", label: "1:1", ratio: 1 },
+  { id: "9:16", label: "9:16", ratio: 9 / 16 },
+  { id: "4:5", label: "4:5", ratio: 4 / 5 },
+  { id: "21:9", label: "21:9", ratio: 21 / 9 },
   { id: "custom", label: "Custom", ratio: null },
 ];
 
@@ -75,6 +83,8 @@ export default function ToolPanels({
   onPreviewSelection,
   onApplySegments,
   onSplitAtPlayhead,
+  onOpenInsertClip,
+  onOpenTransitionModal,
   onDeleteSelected,
   onResetTrim,
   onChangeSegmentSpeed,
@@ -114,6 +124,8 @@ export default function ToolPanels({
   const [fontCategory, setFontCategory] = useState("All");
   const [fontQuery, setFontQuery] = useState("");
   const [aiChatInput, setAiChatInput] = useState("");
+  const [dragSegId, setDragSegId] = useState(null);
+  const [dragDropTarget, setDragDropTarget] = useState(null); // { mode: "insert", boundary } | { mode: "swap", targetId }
 
   useEffect(() => {
     if (!selectedSeg) return;
@@ -131,7 +143,8 @@ export default function ToolPanels({
       setTrimErr("Use MM:SS.d (e.g. 00:04.5) or seconds (e.g. 4.5).");
       return;
     }
-    const res = trimSegment(edl.segments, selectedSeg.id, s, endVal, mediaInfo.duration);
+    const maxDur = getSegmentMaxDuration(selectedSeg, mediaInfo.duration);
+    const res = trimSegment(edl.segments, selectedSeg.id, s, endVal, maxDur);
     if (res.error) {
       setTrimErr(res.error);
       return;
@@ -151,7 +164,8 @@ export default function ToolPanels({
     }
     const nextStart = edge === "start" ? mapped.sourceTime : selectedSeg.sourceStart;
     const nextEnd = edge === "end" ? mapped.sourceTime : selectedSeg.sourceEnd;
-    const res = trimSegment(edl.segments, selectedSeg.id, nextStart, nextEnd, mediaInfo.duration);
+    const maxDur = getSegmentMaxDuration(selectedSeg, mediaInfo.duration);
+    const res = trimSegment(edl.segments, selectedSeg.id, nextStart, nextEnd, maxDur);
     if (res.error) {
       setTrimErr(res.error);
       return;
@@ -377,7 +391,7 @@ export default function ToolPanels({
               </div>
             </div>
 
-            {mediaInfo.hasAudio && (
+            {(mediaInfo.hasAudio || (selectedSeg.sourceId && selectedSeg.sourceId !== "primary")) && (
               <div className="space-y-2 border-t border-[#2e2e2e] pt-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-slate-300">Clip Audio</span>
@@ -519,75 +533,253 @@ export default function ToolPanels({
         )}
 
         <div className="space-y-1.5">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            Timeline Segments ({layouts.length})
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Timeline Segments ({layouts.length})
+            </span>
+            {layouts.length > 1 && (
+              <span className="text-[10px] text-slate-500">Drag edge to insert · center to swap</span>
+            )}
           </div>
           <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
             {layouts.map((seg, i) => {
               const active = seg.id === selectedSegmentId;
+              const isDragging = dragSegId === seg.id;
+              const draggedIdx = dragSegId ? layouts.findIndex((s) => s.id === dragSegId) : -1;
+              const isValidInsert = (b) =>
+                draggedIdx !== -1 && b !== draggedIdx && b !== draggedIdx + 1;
+              const showDropAbove =
+                dragDropTarget?.mode === "insert" &&
+                dragDropTarget.boundary === i &&
+                isValidInsert(i);
+              const showDropBelow =
+                i === layouts.length - 1 &&
+                dragDropTarget?.mode === "insert" &&
+                dragDropTarget.boundary === layouts.length &&
+                isValidInsert(layouts.length);
+              const isSwapTarget =
+                dragDropTarget?.mode === "swap" &&
+                dragDropTarget.targetId === seg.id &&
+                seg.id !== dragSegId;
+
+              const commitInspectorDrop = (target) => {
+                if (!dragSegId || !target) return;
+                if (target.mode === "insert" && isValidInsert(target.boundary)) {
+                  const res = moveSegmentToIndex(edl.segments, dragSegId, target.boundary);
+                  if (res.moved) {
+                    onApplySegments(res.segments, dragSegId);
+                    const movedLayout = getSegmentLayouts(res.segments).find((s) => s.id === dragSegId);
+                    if (movedLayout) onSeekEditedTime(movedLayout.editedStart);
+                  }
+                } else if (target.mode === "swap" && target.targetId && target.targetId !== dragSegId) {
+                  const res = swapSegmentsById(edl.segments, dragSegId, target.targetId);
+                  if (res.swapped) {
+                    onApplySegments(res.segments, dragSegId);
+                    const movedLayout = getSegmentLayouts(res.segments).find((s) => s.id === dragSegId);
+                    if (movedLayout) onSeekEditedTime(movedLayout.editedStart);
+                  }
+                }
+                setDragSegId(null);
+                setDragDropTarget(null);
+              };
+
+              const resolveCardDropZone = (e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
+                if (ratio < 0.28) {
+                  return isValidInsert(i) ? { mode: "insert", boundary: i } : null;
+                }
+                if (ratio > 0.72) {
+                  return isValidInsert(i + 1) ? { mode: "insert", boundary: i + 1 } : null;
+                }
+                return seg.id !== dragSegId ? { mode: "swap", targetId: seg.id } : null;
+              };
+
               return (
-                <div
-                  key={seg.id}
-                  className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-xs transition ${
-                    active
-                      ? "border-[#F5D66E]/60 bg-[#F5D66E]/15 text-white"
-                      : "border-[#343434] bg-[#202020] text-slate-300 hover:bg-white/[0.05]"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectSegment(seg.id);
-                      onSeekEditedTime(seg.editedStart);
-                    }}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <div className="flex items-center gap-1.5 font-bold">
-                      <span>Clip {i + 1}</span>
-                      <span className="font-mono text-[10px] font-semibold text-[#F5D66E]">
-                        {formatTimestamp(seg.duration)}
+                <div key={seg.id} className="space-y-1.5">
+                  {showDropAbove && (
+                    <div className="flex items-center gap-2 px-1">
+                      <div className="h-1 flex-1 rounded-full bg-[#FACC15] shadow-[0_0_8px_rgba(250,204,21,0.85)]" />
+                      <span className="rounded bg-[#FACC15] px-1.5 py-[1px] text-[9px] font-extrabold text-[#080808]">
+                        Insert here
                       </span>
-                      {seg.speed !== 1 && (
-                        <span className="rounded bg-[#F5D66E]/20 px-1 font-mono text-[10px] font-bold text-[#F5D66E]">
-                          {seg.speed}x
-                        </span>
-                      )}
+                      <div className="h-1 flex-1 rounded-full bg-[#FACC15] shadow-[0_0_8px_rgba(250,204,21,0.85)]" />
                     </div>
-                    <div className="truncate font-mono text-[10px] text-slate-400">
-                      {formatTimestamp(seg.sourceStart)} → {formatTimestamp(seg.sourceEnd)}
-                    </div>
-                  </button>
-                  <div className="flex shrink-0 items-center gap-1">
+                  )}
+                  <div
+                    draggable={layouts.length > 1}
+                    onDragStart={(e) => {
+                      if (layouts.length <= 1) return;
+                      setDragSegId(seg.id);
+                      setDragDropTarget(null);
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", seg.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!dragSegId) return;
+                      e.preventDefault();
+                      setDragDropTarget(resolveCardDropZone(e));
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      commitInspectorDrop(resolveCardDropZone(e));
+                    }}
+                    onDragEnd={() => {
+                      setDragSegId(null);
+                      setDragDropTarget(null);
+                    }}
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-2 py-2 text-xs transition ${
+                      isDragging
+                        ? "border-[#FACC15] bg-[#FACC15]/10 opacity-45"
+                        : isSwapTarget
+                        ? "border-dashed border-sky-400 bg-sky-500/20 ring-1 ring-sky-400/50 text-white"
+                        : active
+                        ? "border-[#F5D66E]/60 bg-[#F5D66E]/15 text-white"
+                        : "border-[#343434] bg-[#202020] text-slate-300 hover:bg-white/[0.05]"
+                    }`}
+                  >
+                    {layouts.length > 1 && (
+                      <span
+                        title="Drag edge between clips to insert, or drag onto another clip to swap"
+                        className="cursor-grab text-slate-500 hover:text-[#FACC15] active:cursor-grabbing"
+                      >
+                        <GripVertical size={13} />
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
                         onSelectSegment(seg.id);
                         onSeekEditedTime(seg.editedStart);
-                        onSwitchTool?.("trim");
                       }}
-                      title={`Trim Clip ${i + 1}`}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#F5D66E]/35 bg-[#F5D66E]/15 px-2 py-1 text-[11px] font-semibold text-[#F5D66E] transition hover:bg-[#F5D66E]/25"
+                      className="min-w-0 flex-1 text-left"
                     >
-                      <SlidersHorizontal size={11} /> Trim
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <span className="truncate">
+                          Clip {i + 1}{seg.sourceLabel ? ` · ${seg.sourceLabel}` : ""}
+                        </span>
+                        {isSwapTarget && (
+                          <span className="shrink-0 rounded bg-sky-400 px-1.5 py-[1px] text-[9px] font-extrabold text-[#080808]">
+                            Swap
+                          </span>
+                        )}
+                        <span className="shrink-0 font-mono text-[10px] font-semibold text-[#F5D66E]">
+                          {formatTimestamp(seg.duration)}
+                        </span>
+                        {seg.speed !== 1 && (
+                          <span className="shrink-0 rounded bg-[#F5D66E]/20 px-1 font-mono text-[10px] font-bold text-[#F5D66E]">
+                            {seg.speed}x
+                          </span>
+                        )}
+                      </div>
+                      <div className="truncate font-mono text-[10px] text-slate-400">
+                        {formatTimestamp(seg.editedStart)} → {formatTimestamp(seg.editedEnd)}
+                      </div>
                     </button>
-                    {layouts.length > 1 && (
+                    <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
                         onClick={() => {
-                          const res = deleteSegmentById(edl.segments, seg.id);
-                          if (!res.error) {
-                            const nextSel = res.segments[Math.min(res.removedIndex, res.segments.length - 1)]?.id;
-                            onApplySegments(res.segments, nextSel);
-                          }
+                          onSelectSegment(seg.id);
+                          onSeekEditedTime(seg.editedStart);
+                          onSwitchTool?.("trim");
                         }}
-                        title={`Delete Clip ${i + 1}`}
-                        aria-label={`Delete Clip ${i + 1}`}
-                        className="rounded-lg border border-[#343434] bg-[#292929] p-1 text-slate-400 transition hover:border-rose-400/50 hover:text-rose-300"
+                        title={`Trim Clip ${i + 1}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#F5D66E]/35 bg-[#F5D66E]/15 px-2 py-1 text-[11px] font-semibold text-[#F5D66E] transition hover:bg-[#F5D66E]/25"
                       >
-                        <Trash2 size={12} />
+                        <SlidersHorizontal size={11} /> Trim
                       </button>
-                    )}
+                      {layouts.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = deleteSegmentById(edl.segments, seg.id);
+                            if (!res.error) {
+                              const nextSel = res.segments[Math.min(res.removedIndex, res.segments.length - 1)]?.id;
+                              onApplySegments(res.segments, nextSel);
+                            }
+                          }}
+                          title={`Delete Clip ${i + 1}`}
+                          aria-label={`Delete Clip ${i + 1}`}
+                          className="rounded-lg border border-[#343434] bg-[#292929] p-1 text-slate-400 transition hover:border-rose-400/50 hover:text-rose-300"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {(onOpenInsertClip || onOpenTransitionModal) && i < layouts.length - 1 && (() => {
+                    const seam = resolveSeamTransition(seg, layouts[i + 1]);
+                    const preset = getTransitionPreset(seam.type);
+                    const hasTr = seam.type !== "none";
+                    const isInsertBetweenHovered =
+                      dragDropTarget?.mode === "insert" &&
+                      dragDropTarget.boundary === i + 1 &&
+                      isValidInsert(i + 1);
+                    return (
+                      <div
+                        onDragOver={(e) => {
+                          if (!dragSegId) return;
+                          e.preventDefault();
+                          setDragDropTarget(
+                            isValidInsert(i + 1) ? { mode: "insert", boundary: i + 1 } : null
+                          );
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          commitInspectorDrop(
+                            isValidInsert(i + 1) ? { mode: "insert", boundary: i + 1 } : null
+                          );
+                        }}
+                        className={`flex items-center gap-1.5 rounded-lg px-1 py-0.5 transition ${
+                          isInsertBetweenHovered ? "bg-[#FACC15]/15 ring-1 ring-[#FACC15]/70" : ""
+                        }`}
+                      >
+                        <div className={`h-px flex-1 ${isInsertBetweenHovered ? "bg-[#FACC15]" : "bg-[#262626]"}`} />
+                        {isInsertBetweenHovered ? (
+                          <span className="rounded bg-[#FACC15] px-2 py-[1px] text-[9px] font-extrabold text-[#080808]">
+                            Insert here
+                          </span>
+                        ) : (
+                          <>
+                            {onOpenInsertClip && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenInsertClip(i + 1)}
+                                className="inline-flex items-center gap-1 rounded-full border border-[#262626] bg-[#141414] px-2 py-0.5 text-[10px] font-semibold text-[#FACC15] transition hover:border-[#FACC15]/70 hover:bg-[#FACC15] hover:text-[#080808]"
+                              >
+                                <Plus size={10} /> Insert Clip
+                              </button>
+                            )}
+                            {onOpenTransitionModal && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenTransitionModal(i, seam)}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+                                  hasTr
+                                    ? "border-[#FACC15]/70 bg-[#FACC15]/15 text-[#FACC15] hover:bg-[#FACC15] hover:text-[#080808]"
+                                    : "border-[#262626] bg-[#141414] text-slate-400 hover:border-[#FACC15]/50 hover:text-[#FACC15]"
+                                }`}
+                              >
+                                <Sparkles size={9} />
+                                {hasTr ? `${preset.shortLabel} ${seam.duration}s` : "Transition"}
+                              </button>
+                            )}
+                          </>
+                        )}
+                        <div className={`h-px flex-1 ${isInsertBetweenHovered ? "bg-[#FACC15]" : "bg-[#262626]"}`} />
+                      </div>
+                    );
+                  })()}
+                  {showDropBelow && (
+                    <div className="flex items-center gap-2 px-1">
+                      <div className="h-1 flex-1 rounded-full bg-[#FACC15] shadow-[0_0_8px_rgba(250,204,21,0.85)]" />
+                      <span className="rounded bg-[#FACC15] px-1.5 py-[1px] text-[9px] font-extrabold text-[#080808]">
+                        Insert here
+                      </span>
+                      <div className="h-1 flex-1 rounded-full bg-[#FACC15] shadow-[0_0_8px_rgba(250,204,21,0.85)]" />
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -684,25 +876,33 @@ export default function ToolPanels({
 
     const handleCustomDim = (axis, raw) => {
       const val = Math.max(64, Number(raw) || 64);
-      const maxW = cropPxW;
-      const maxH = cropPxH;
       const ratio = cropPxW / Math.max(1, cropPxH);
 
-      let nextW = c.outputWidth || maxW;
-      let nextH = c.outputHeight || maxH;
+      let nextW = cropPxW;
+      let nextH = cropPxH;
       if (axis === "w") {
-        nextW = Math.min(maxW, val);
-        if (c.lockAspect) nextH = Math.min(maxH, Math.max(64, Math.round(nextW / ratio)));
+        nextW = Math.min(srcW, val);
+        if (c.lockAspect) nextH = Math.min(srcH, Math.max(64, Math.round(nextW / ratio)));
       } else {
-        nextH = Math.min(maxH, val);
-        if (c.lockAspect) nextW = Math.min(maxW, Math.max(64, Math.round(nextH * ratio)));
+        nextH = Math.min(srcH, val);
+        if (c.lockAspect) nextW = Math.min(srcW, Math.max(64, Math.round(nextH * ratio)));
       }
+
+      const wNorm = Math.max(64 / srcW, Math.min(1, nextW / srcW));
+      const hNorm = Math.max(64 / srcH, Math.min(1, nextH / srcH));
+      const nextX = Math.max(0, Math.min(1 - wNorm, c.x));
+      const nextY = Math.max(0, Math.min(1 - hNorm, c.y));
+
       onUpdateCrop({
         ...c,
         enabled: true,
         aspect: "custom",
-        outputWidth: nextW,
-        outputHeight: nextH,
+        x: Number(nextX.toFixed(4)),
+        y: Number(nextY.toFixed(4)),
+        width: Number(wNorm.toFixed(4)),
+        height: Number(hNorm.toFixed(4)),
+        outputWidth: Math.round(wNorm * srcW),
+        outputHeight: Math.round(hNorm * srcH),
       });
     };
 
@@ -761,23 +961,23 @@ export default function ToolPanels({
             <div className="space-y-2 pt-1 border-t border-[#343434]">
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="mb-1 block text-[10px] text-slate-400">Width (max {cropPxW})</label>
+                  <label className="mb-1 block text-[10px] text-slate-400">Width (max {srcW})</label>
                   <input
                     type="number"
                     min={64}
-                    max={cropPxW}
-                    value={c.outputWidth || cropPxW}
+                    max={srcW}
+                    value={cropPxW}
                     onChange={(e) => handleCustomDim("w", e.target.value)}
                     className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-1.5 font-mono text-xs text-white"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[10px] text-slate-400">Height (max {cropPxH})</label>
+                  <label className="mb-1 block text-[10px] text-slate-400">Height (max {srcH})</label>
                   <input
                     type="number"
                     min={64}
-                    max={cropPxH}
-                    value={c.outputHeight || cropPxH}
+                    max={srcH}
+                    value={cropPxH}
                     onChange={(e) => handleCustomDim("h", e.target.value)}
                     className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-1.5 font-mono text-xs text-white"
                   />
@@ -1922,6 +2122,16 @@ export default function ToolPanels({
             value={aiState.tone}
             onChange={(e) => onUpdateAiState?.({ tone: e.target.value })}
             placeholder="e.g. concise product demo"
+            className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#F5D66E]"
+          />
+          <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Topic / Context (optional)
+          </label>
+          <input
+            type="text"
+            value={aiState.transcriptHint || ""}
+            onChange={(e) => onUpdateAiState?.({ transcriptHint: e.target.value })}
+            placeholder="e.g. React dashboard API walkthrough"
             className="w-full rounded-lg border border-[#343434] bg-[#292929] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#F5D66E]"
           />
           {aiState.summary && (

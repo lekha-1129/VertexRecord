@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Download, Monitor, Pause, Play, Save, Scissors, Square, Trash2, Volume2, VolumeX } from "lucide-react";
 import NotificationHidingSetting from "./NotificationHidingSetting";
@@ -8,6 +9,8 @@ import VideoEditor from "./editor/VideoEditor";
 import { Button } from "./ui";
 
 export default function Recorder({ onSaved }) {
+  const countdownRef = useRef(null);
+  const [showDiscardModal, setShowDiscardModal] = useState(false);
   const {
     phase,
     setPhase,
@@ -48,6 +51,12 @@ export default function Recorder({ onSaved }) {
     save,
     downloadLocal,
   } = useRecorder();
+
+  useEffect(() => {
+    if (phase === "countdown") {
+      countdownRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [phase]);
 
   const live = phase === "recording" || phase === "paused";
 
@@ -211,7 +220,7 @@ export default function Recorder({ onSaved }) {
                 <Button onClick={() => setPhase("editing")} disabled={progress !== null}><Scissors size={16} /> Edit Recording</Button>
                 <Button variant="ghost" onClick={downloadLocal} disabled={progress !== null}><Download size={16} /> Download Original</Button>
                 <Button variant="ghost" onClick={save} loading={progress !== null}><Save size={16} /> Save Original</Button>
-                <Button variant="ghost" onClick={() => window.confirm("Discard this recording? It hasn't been saved.") && discard()} disabled={progress !== null}>
+                <Button variant="ghost" onClick={() => setShowDiscardModal(true)} disabled={progress !== null}>
                   <Trash2 size={16} /> Discard
                 </Button>
               </div>
@@ -222,15 +231,68 @@ export default function Recorder({ onSaved }) {
 
       <AnimatePresence>
         {phase === "countdown" && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 z-10 grid place-items-center bg-ink-950/85 backdrop-blur-sm">
+          <motion.div
+            ref={countdownRef}
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            transition={{ duration: 0.35, ease: "easeOut" }}
+            className="absolute inset-0 z-10 grid place-items-center bg-ink-950/85 backdrop-blur-sm"
+          >
             <div className="text-center">
               <AnimatePresence mode="wait">
-                <motion.div key={count} initial={{ scale: 2.2, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.4, opacity: 0 }} transition={{ duration: 0.35 }}
-                  className="text-9xl font-extrabold text-white">{count}</motion.div>
+                <motion.div
+                  key={count}
+                  initial={{ scale: 1.5, opacity: 0, y: -12 }}
+                  animate={{ scale: 1, opacity: 1, y: 0 }}
+                  exit={{ scale: 0.75, opacity: 0, y: 12 }}
+                  transition={{ duration: 0.28, ease: "easeOut" }}
+                  className="text-9xl font-extrabold text-white"
+                >
+                  {count}
+                </motion.div>
               </AnimatePresence>
               <p className="mt-2 text-slate-400">Recording starts in a moment</p>
               <button onClick={stop} className="mt-4 text-sm font-semibold text-rose-300 hover:text-rose-200">Cancel</button>
             </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {showDiscardModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setShowDiscardModal(false)}
+            className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-xs"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-2xl border border-[#262626] bg-[#141414] p-5 shadow-2xl"
+            >
+              <h3 className="text-base font-bold text-white">Discard recording?</h3>
+              <p className="mt-1.5 text-sm text-slate-400">
+                This recording hasn&apos;t been saved yet. Discarding it will permanently remove it.
+              </p>
+              <div className="mt-5 flex justify-end gap-2">
+                <Button variant="ghost" onClick={() => setShowDiscardModal(false)}>
+                  Keep it
+                </Button>
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    setShowDiscardModal(false);
+                    discard();
+                  }}
+                >
+                  Discard
+                </Button>
+              </div>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>

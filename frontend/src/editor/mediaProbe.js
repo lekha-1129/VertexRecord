@@ -119,10 +119,35 @@ export async function probeAudioFile(file) {
   return { duration, peaks };
 }
 
+export async function extractVideoAudioPeaks(blob, signal) {
+  if (!blob || blob.size > 45 * 1024 * 1024) return [];
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!OAC && !AC) return [];
+  let ctx = null;
+  try {
+    const buf = await blob.arrayBuffer();
+    if (signal?.aborted) return [];
+    ctx = OAC ? new OAC(1, 1, 44100) : new AC();
+    const decoded = await ctx.decodeAudioData(buf);
+    if (signal?.aborted) return [];
+    if (decoded.numberOfChannels > 0 && decoded.length > 0) {
+      return computeWaveformPeaks(decoded, 96);
+    }
+    return [];
+  } catch {
+    return [];
+  } finally {
+    if (ctx && typeof ctx.close === "function") {
+      await ctx.close().catch(() => {});
+    }
+  }
+}
+
 export async function probeVideoBlob(blob, fallbackMeta = {}) {
   const url = URL.createObjectURL(blob);
   const video = document.createElement("video");
-  video.preload = "auto";
+  video.preload = "metadata";
   video.muted = true;
   video.playsInline = true;
 
@@ -171,36 +196,12 @@ export async function probeVideoBlob(blob, fallbackMeta = {}) {
     const width = video.videoWidth || Number(fallbackMeta.width) || 1280;
     const height = video.videoHeight || Number(fallbackMeta.height) || 720;
 
-    // Detect if an audio track is present & extract waveform peaks cleanly without user-gesture traps
+    // Detect if an audio track is present quickly without blocking on full-file decodeAudioData
     let hasAudio = false;
-    let audioPeaks = [];
 
     if (typeof video.mozHasAudio === "boolean" && video.mozHasAudio) {
       hasAudio = true;
     } else if (video.audioTracks && video.audioTracks.length > 0) {
-      hasAudio = true;
-    }
-
-    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if ((OAC || AC) && blob.size <= 150 * 1024 * 1024) {
-      let ctx = null;
-      try {
-        ctx = OAC ? new OAC(1, 1, 44100) : new AC();
-        const buf = await blob.arrayBuffer();
-        const decoded = await ctx.decodeAudioData(buf);
-        if (decoded.numberOfChannels > 0 && decoded.length > 0) {
-          hasAudio = true;
-          audioPeaks = computeWaveformPeaks(decoded, 96);
-        }
-      } catch {
-        // Container decode failed in decodeAudioData; fall back to <video> element probing below
-      } finally {
-        if (ctx && typeof ctx.close === "function") {
-          await ctx.close().catch(() => {});
-        }
-      }
-    } else if (blob.size > 150 * 1024 * 1024) {
       hasAudio = true;
     }
 
@@ -216,7 +217,7 @@ export async function probeVideoBlob(blob, fallbackMeta = {}) {
             };
             video.addEventListener("loadeddata", finish);
             video.addEventListener("error", finish);
-            setTimeout(finish, 1200);
+            setTimeout(finish, 900);
           });
         }
         const capStream = typeof video.captureStream === "function"
@@ -224,10 +225,13 @@ export async function probeVideoBlob(blob, fallbackMeta = {}) {
           : typeof video.mozCaptureStream === "function"
           ? video.mozCaptureStream()
           : null;
-        if (capStream && capStream.getAudioTracks().length > 0) {
-          hasAudio = true;
+        if (capStream) {
+          if (capStream.getAudioTracks().length > 0) {
+            hasAudio = true;
+          }
           capStream.getTracks().forEach((t) => t.stop());
-        } else if (typeof video.webkitAudioDecodedByteCount === "number") {
+        }
+        if (!hasAudio && typeof video.webkitAudioDecodedByteCount === "number") {
           if (video.webkitAudioDecodedByteCount > 0) {
             hasAudio = true;
           } else {
@@ -252,7 +256,7 @@ export async function probeVideoBlob(blob, fallbackMeta = {}) {
       height,
       fps: Number(fallbackMeta.fps) || 30,
       hasAudio,
-      audioPeaks,
+      audioPeaks: [],
       mimeType: blob.type || fallbackMeta.mimeType || "video/webm",
       size: blob.size,
       cursorEvents: fallbackMeta.cursorEvents || null,
@@ -270,7 +274,7 @@ export async function generateTimelineThumbnails(blob, duration, count = 12, sig
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
-  video.preload = "auto";
+  video.preload = "metadata";
 
   const canvas = document.createElement("canvas");
   const thumbH = 54;

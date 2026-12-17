@@ -1,5 +1,6 @@
 import { api } from "../api";
 import { supabase, supabaseAnonKey, supabaseUrl } from "../supabase";
+import { invalidateRecordingsCache } from "./recordingsApi";
 
 const TUS_CHUNK_SIZE = 6 * 1024 * 1024; // 6 MB chunks (Supabase Storage TUS recommended)
 const TUS_THRESHOLD_BYTES = 6 * 1024 * 1024;
@@ -207,6 +208,7 @@ export async function saveRecordingToCloud({
       throw dbErr;
     }
 
+    invalidateRecordingsCache();
     onProgress?.(100);
     return { storagePath, fileName, format: resolvedFormat };
   }
@@ -230,6 +232,7 @@ export async function saveRecordingToCloud({
       onProgress?.(Math.min(99, pct));
     },
   });
+  invalidateRecordingsCache();
   onProgress?.(100);
   return { format: resolvedFormat };
 }
