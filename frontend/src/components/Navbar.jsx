@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { Home, Library as LibraryIcon, LogOut, Menu, Scissors, X } from "lucide-react";
+import { Home, Library as LibraryIcon, LogOut, Menu, Scissors, Sparkles, X } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { Logo } from "./ui";
 
@@ -8,6 +8,7 @@ const NAV_ITEMS = [
   { to: "/", label: "Home", icon: Home, end: true },
   { to: "/editor", label: "Editor", icon: Scissors, end: false },
   { to: "/library", label: "Library", icon: LibraryIcon, end: true },
+  { to: "/upscaler", label: "AI Upscaler", icon: Sparkles, end: true },
 ];
 
 export default function Navbar() {

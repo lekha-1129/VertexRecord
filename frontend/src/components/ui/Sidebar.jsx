@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import { Home, Scissors, Library as LibraryIcon, Heart, Settings, LogOut, Menu, X } from "lucide-react";
+import { Home, Scissors, Library as LibraryIcon, Heart, Sparkles, Settings, LogOut, Menu, X } from "lucide-react";
 import { useAuth } from "../../AuthContext";
 import { Button } from "./Button";
 import { Logo } from "../ui";
@@ -10,6 +10,7 @@ const NAV_ITEMS = [
   { to: "/editor", label: "Editor", icon: Scissors },
   { to: "/library", label: "Library", icon: LibraryIcon },
   { to: "/favorites", label: "Favorites", icon: Heart },
+  { to: "/upscaler", label: "AI Upscaler", icon: Sparkles },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 

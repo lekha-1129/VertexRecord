@@ -29,6 +29,26 @@ class Settings(BaseSettings):
     INITIAL_ADMIN_NAME: str = "Platform Administrator"
     ACTIVE_USER_WINDOW_MINUTES: int = 15
 
+    # AI Image & Video Upscaler
+    UPSCALER_STORAGE_BACKEND: str = "local"  # local | supabase | s3
+    UPSCALER_SUPABASE_BUCKET: str = "upscaler-media"
+    UPSCALER_S3_BUCKET: str = ""
+    UPSCALER_S3_ENDPOINT: str = ""
+    UPSCALER_S3_REGION: str = "us-east-1"
+    UPSCALER_MAX_IMAGE_MB: int = 50
+    UPSCALER_MAX_VIDEO_MB: int = 500
+    UPSCALER_MAX_VIDEO_DURATION_SEC: int = 600
+    UPSCALER_MAX_CONCURRENT_JOBS_PER_USER: int = 2
+    UPSCALER_JOB_TIMEOUT_SEC: int = 1800
+    UPSCALER_WORKER_MODE: str = "inline"  # inline | celery
+    CELERY_BROKER_URL: str = ""
+    CELERY_RESULT_BACKEND: str = ""
+    FFMPEG_BIN: str = "ffmpeg"
+    FFPROBE_BIN: str = "ffprobe"
+    REALESRGAN_BIN: str = "realesrgan-ncnn-vulkan"
+    VIDEO2X_BIN: str = "video2x"
+    UPSCALER_GPU_ENABLED: bool = False
+
     model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
 

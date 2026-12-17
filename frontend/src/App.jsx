@@ -10,6 +10,7 @@ import Dashboard from "./pages/Dashboard";
 import EditorPage from "./pages/EditorPage";
 import LibraryPage from "./pages/LibraryPage";
 import FavoritesPage from "./pages/FavoritesPage";
+import UpscalerPage from "./pages/UpscalerPage";
 import SettingsPage from "./pages/SettingsPage";
 import { AdminAuthProvider, useAdminAuth } from "./admin/AdminAuthContext";
 import AdminLayout from "./admin/components/AdminLayout";
@@ -99,6 +100,7 @@ export default function App() {
             <Route path="/editor" element={<EditorPage />} />
             <Route path="/editor/:id" element={<EditorPage />} />
             <Route path="/library" element={<LibraryPage />} />
+            <Route path="/upscaler" element={<UpscalerPage />} />
             <Route path="/favorites" element={<FavoritesPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Route>

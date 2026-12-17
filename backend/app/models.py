@@ -4,6 +4,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -163,3 +164,47 @@ class ApiErrorLog(Base):
     status_code: Mapped[int] = mapped_column(Integer, index=True)
     detail: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class UpscaleJob(Base):
+    __tablename__ = "upscale_jobs"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    media_type: Mapped[str] = mapped_column(String(16), index=True)  # image | video
+    source_type: Mapped[str] = mapped_column(String(16), default="upload")  # upload | library
+    source_recording_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    source_filename: Mapped[str] = mapped_column(String(255))
+    source_storage_key: Mapped[str] = mapped_column(String(512))
+    output_storage_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    output_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    saved_recording_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    stage_message: Mapped[str] = mapped_column(String(255), default="Queued")
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+
+    source_width: Mapped[int] = mapped_column(Integer, default=0)
+    source_height: Mapped[int] = mapped_column(Integer, default=0)
+    source_size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    source_duration_sec: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source_fps: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source_format: Mapped[str] = mapped_column(String(32), default="")
+
+    output_width: Mapped[int] = mapped_column(Integer, default=0)
+    output_height: Mapped[int] = mapped_column(Integer, default=0)
+    output_size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    output_format: Mapped[str] = mapped_column(String(32), default="")
+
+    preset: Mapped[str] = mapped_column(String(32), default="balanced")
+    settings_json: Mapped[str] = mapped_column(Text, default="{}")
+    warnings_json: Mapped[str] = mapped_column(Text, default="[]")
+    processing_duration_sec: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user: Mapped[User] = relationship()

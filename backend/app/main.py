@@ -7,7 +7,7 @@ from .core.exceptions import register_exception_handlers
 from .database import SessionLocal, ensure_schema
 from .middleware.auth import verify_supabase_or_local_jwt
 from .models import ApiErrorLog
-from .routes import admin, ai, auth, recordings
+from .routes import admin, ai, auth, recordings, upscaler
 from .services.admin_seed import seed_initial_admin
 
 logging.basicConfig(
@@ -78,6 +78,7 @@ app.include_router(auth.router)
 app.include_router(recordings.router)
 app.include_router(ai.router)
 app.include_router(admin.router)
+app.include_router(upscaler.router)
 
 
 @app.get("/health")
