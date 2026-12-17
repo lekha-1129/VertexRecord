@@ -13,7 +13,7 @@ import {
   Monitor,
   Video,
   Film,
-  MoreVertical,
+  Trash2,
   Heart,
   Scissors,
 } from "lucide-react";
@@ -200,7 +200,7 @@ export default function Dashboard() {
     try {
       const blob = await fetchRecordingBlob(rec);
       outlet?.bumpRefresh?.();
-      window.dispatchEvent(new CustomEvent("vertex-edit-recording", { detail: { rec, blob } }));
+      navigate(`/editor/${rec.id}`, { state: { editorRecording: toEditorRecording(rec, blob) } });
     } catch (e) {
       toast.error(e?.message || "Failed to open editor");
     } finally {
@@ -467,8 +467,8 @@ export default function Dashboard() {
                         <Button variant="ghost" className="!px-3 !py-2.5 text-xs" onClick={(e) => { e.stopPropagation(); download(rec); }} disabled={busy === rec.id}>
                           <Download size={14} />
                         </Button>
-                        <Button variant="danger" className="!px-3 !py-2.5 text-xs" onClick={() => setConfirm(rec)} disabled={busy === rec.id}>
-                          <MoreVertical size={14} />
+                        <Button variant="danger" className="!px-3 !py-2.5 text-xs" onClick={(e) => { e.stopPropagation(); setConfirm(rec); }} disabled={busy === rec.id} title="Delete">
+                          <Trash2 size={14} />
                         </Button>
                       </div>
                     </div>
@@ -507,8 +507,8 @@ export default function Dashboard() {
               <h3 className="text-lg font-extrabold text-white">Delete this recording?</h3>
               <p className="mt-2 text-sm text-[#737373]">"{confirm.title}" will be removed permanently.</p>
               <div className="mt-5 flex gap-3">
-                <Button variant="danger" onClick={remove} loading={busy === confirm.id}>Delete recording</Button>
-                <Button variant="ghost" onClick={() => setConfirm(null)} disabled={!!busy}>Keep it</Button>
+                <Button variant="danger" className="px-4 py-2.5" onClick={remove} loading={busy === confirm.id}>Delete recording</Button>
+                <Button variant="primary" className="px-4 py-2.5" onClick={() => setConfirm(null)} disabled={!!busy}>Keep it</Button>
               </div>
             </div>
           </Modal>
