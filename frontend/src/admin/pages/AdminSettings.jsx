@@ -1,78 +1,54 @@
-import { useEffect, useState } from "react";
 import { Shield } from "lucide-react";
-import { adminApi, adminErrMsg } from "../adminApi";
-import { ErrorState, fmtDateTime, Panel, StatusBadge } from "../components/AdminUI";
+import { useAdminAuth } from "../AdminAuthContext";
+import AdminManagementPanel from "../components/AdminManagementPanel";
+import { fmtDateTime, Panel, StatusBadge } from "../components/AdminUI";
 
 export default function AdminSettings() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    adminApi
-      .get("/admin/settings")
-      .then((res) => setData(res.data))
-      .catch((err) => setError(adminErrMsg(err)))
-      .finally(() => setLoading(false));
-  }, []);
-
-  if (error) return <ErrorState message={error} />;
-
-  const admin = data?.admin || {};
-  const platform = data?.platform || {};
+  const { admin } = useAdminAuth();
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <Panel title="Administrator Profile" subtitle="Active authenticated admin session">
-        {loading ? (
-          <div className="h-36 animate-pulse rounded bg-neutral-900" />
-        ) : (
-          <div className="space-y-3 text-xs">
-            <div className="flex items-center gap-3 rounded-md border border-neutral-800 bg-[#101010] p-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[#D4AF37]/40 bg-[#D4AF37]/10 text-[#D4AF37]">
-                <Shield size={18} />
-              </div>
-              <div>
-                <div className="text-sm font-semibold text-[#F5F5F5]">{admin.full_name}</div>
-                <div className="text-[#A1A1AA]">{admin.email}</div>
-              </div>
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-2xl font-semibold tracking-tight text-[#F5F5F5]">Settings</h2>
+        <p className="mt-1 text-sm text-[#A1A1AA]">Administrator account and access.</p>
+      </div>
+
+      <Panel title="Administrator Profile">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#D4AF37]/40 bg-[#D4AF37]/10 text-[#D4AF37]">
+              <Shield size={19} />
             </div>
-            <div className="flex justify-between border-b border-neutral-800/70 py-2">
-              <span className="text-[#A1A1AA]">Role</span>
-              <StatusBadge status={admin.role} />
-            </div>
-            <div className="flex justify-between py-2">
-              <span className="text-[#A1A1AA]">Last Sign In</span>
-              <span className="text-[#F5F5F5]">{fmtDateTime(admin.last_login_at)}</span>
+            <div className="min-w-0">
+              <p className="truncate text-base font-semibold text-[#F5F5F5]">{admin?.full_name || "Administrator"}</p>
+              <p className="break-all text-sm text-[#A1A1AA]">{admin?.email}</p>
             </div>
           </div>
-        )}
+          <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <dt className="text-sm text-[#A1A1AA]">Role</dt>
+              <dd className="mt-1"><StatusBadge status={admin?.role} label={admin?.role?.replace(/_/g, " ")} /></dd>
+            </div>
+            <div>
+              <dt className="text-sm text-[#A1A1AA]">Last sign-in</dt>
+              <dd className="mt-1 text-sm font-medium text-[#F5F5F5]">{fmtDateTime(admin?.last_login_at)}</dd>
+            </div>
+          </dl>
+        </div>
       </Panel>
 
-      <Panel title="Platform Analytics Configuration" subtitle="Server-side operational parameters">
-        {loading ? (
-          <div className="h-36 animate-pulse rounded bg-neutral-900" />
-        ) : (
-          <div className="space-y-3 text-xs">
-            <div className="flex justify-between border-b border-neutral-800/70 py-2">
-              <span className="text-[#A1A1AA]">Currently Active User Window</span>
-              <span className="font-semibold text-[#D4AF37]">{platform.active_user_window_minutes} minutes</span>
-            </div>
-            <div className="flex justify-between border-b border-neutral-800/70 py-2">
-              <span className="text-[#A1A1AA]">Max Recording Upload Size</span>
-              <span className="text-[#F5F5F5]">{platform.max_upload_mb} MB</span>
-            </div>
-            <div className="flex justify-between border-b border-neutral-800/70 py-2">
-              <span className="text-[#A1A1AA]">Admin Session TTL</span>
-              <span className="text-[#F5F5F5]">{platform.admin_token_expire_minutes} minutes</span>
-            </div>
-            <div className="flex justify-between py-2">
-              <span className="text-[#A1A1AA]">Supabase Integration</span>
-              <StatusBadge status={platform.supabase_configured ? "configured" : "local"} />
-            </div>
+      {admin?.is_primary ? (
+        <AdminManagementPanel />
+      ) : (
+        <Panel title="Administrator Access">
+          <div className="flex items-start gap-3">
+            <StatusBadge status="managed" label="Managed by primary administrator" />
+            <p className="text-sm text-[#A1A1AA]">
+              This account can use its permitted admin sections. Contact the primary Super Admin to request an access change.
+            </p>
           </div>
-        )}
-      </Panel>
+        </Panel>
+      )}
     </div>
   );
 }

@@ -1,21 +1,6 @@
 import { api } from "../api";
 import { supabase } from "../supabase";
 import { isMissingSchemaError } from "./supabaseErrors";
-import {
-  deleteLocalRecording,
-  getLocalRecordingBlob,
-  getLocalRecordingById,
-  listLocalRecordings,
-  renameLocalRecording,
-} from "./localRecordingsStore";
-
-function isLocalRec(rec) {
-  return Boolean(
-    rec?.is_local ||
-      String(rec?.id || "").startsWith("local_") ||
-      String(rec?.storage_path || "").startsWith("local://")
-  );
-}
 
 let recordingsTableUnavailable = false;
 const MAX_CACHED_BLOBS = 2;
@@ -69,51 +54,43 @@ export async function listUserRecordings(userId, { force = false } = {}) {
       return cached.data;
     }
   }
-
-  const localRows = await listLocalRecordings(userId).catch(() => []);
-  let cloudRows = [];
-
-  if (supabase && !recordingsTableUnavailable) {
-    try {
-      let query = supabase
-        .from("recordings")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (userId) {
-        query = query.eq("user_id", userId);
-      }
-      const { data, error } = await query;
-      if (error) {
-        if (isMissingSchemaError(error)) {
-          let fallbackQuery = supabase.from("recordings").select("*");
-          if (userId) {
-            fallbackQuery = fallbackQuery.eq("user_id", userId);
-          }
-          const { data: fbData, error: fbError } = await fallbackQuery;
-          if (!fbError) {
-            cloudRows = fbData || [];
-          } else if (isMissingSchemaError(fbError)) {
-            recordingsTableUnavailable = true;
-          }
+  if (supabase) {
+    if (recordingsTableUnavailable) return [];
+    let query = supabase
+      .from("recordings")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (userId) {
+      query = query.eq("user_id", userId);
+    }
+    const { data, error } = await query;
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        // Retry without created_at ordering in case only that column is missing
+        let fallbackQuery = supabase.from("recordings").select("*");
+        if (userId) {
+          fallbackQuery = fallbackQuery.eq("user_id", userId);
         }
-      } else {
-        cloudRows = data || [];
+        const { data: fbData, error: fbError } = await fallbackQuery;
+        if (!fbError) {
+          const rows = fbData || [];
+          recordingsListCache.set(listKey, { data: rows, ts: Date.now() });
+          return rows;
+        }
+        if (isMissingSchemaError(fbError)) {
+          recordingsTableUnavailable = true;
+          return [];
+        }
+        throw fbError;
       }
-    } catch {
-      // Ignore cloud errors so local recordings remain available
+      throw error;
     }
-  } else if (!supabase) {
-    try {
-      const res = await api.get("/recordings");
-      cloudRows = res.data || [];
-    } catch {
-      // Ignore API errors so local recordings remain available
-    }
+    const rows = data || [];
+    recordingsListCache.set(listKey, { data: rows, ts: Date.now() });
+    return rows;
   }
-
-  const rows = [...localRows, ...cloudRows].sort(
-    (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
-  );
+  const res = await api.get("/recordings");
+  const rows = res.data || [];
   recordingsListCache.set(listKey, { data: rows, ts: Date.now() });
   return rows;
 }
@@ -123,9 +100,6 @@ export async function listUserRecordings(userId, { force = false } = {}) {
  */
 export async function getRecordingById(id, userId) {
   if (!id) return null;
-  const localRec = await getLocalRecordingById(id, userId).catch(() => null);
-  if (localRec) return localRec;
-
   if (supabase) {
     if (recordingsTableUnavailable) return null;
     let query = supabase.from("recordings").select("*").eq("id", id);
@@ -150,40 +124,27 @@ export async function getRecordingById(id, userId) {
  * Batch-create signed URLs for Supabase storage recordings so cards can render video frame thumbnails.
  */
 export async function getRecordingThumbnailUrls(recordings) {
-  if (!Array.isArray(recordings) || recordings.length === 0) {
+  if (!supabase || !Array.isArray(recordings) || recordings.length === 0) {
     return {};
   }
   const now = Date.now();
   const map = {};
-  const missingCloudPaths = [];
-
+  const missingPaths = [];
   for (const r of recordings) {
-    const p = r?.storage_path || (isLocalRec(r) ? `local://${r.id}` : "");
+    const p = r?.storage_path;
     if (!p) continue;
     const hit = thumbUrlsCache.get(p);
     if (hit && hit.expiresAt > now + 60_000) {
       map[p] = hit.url;
-      continue;
-    }
-    if (isLocalRec(r)) {
-      try {
-        const blob = await getLocalRecordingBlob(r.id);
-        const url = URL.createObjectURL(blob);
-        thumbUrlsCache.set(p, { url, expiresAt: now + 3600 * 1000, isObjectUrl: true });
-        map[p] = url;
-      } catch {
-        // Ignore missing local blob for thumbnail
-      }
-    } else if (supabase) {
-      missingCloudPaths.push(p);
+    } else {
+      missingPaths.push(p);
     }
   }
-
-  if (!supabase || missingCloudPaths.length === 0) return map;
+  if (missingPaths.length === 0) return map;
 
   const { data, error } = await supabase.storage
     .from("recordings")
-    .createSignedUrls(missingCloudPaths, 3600);
+    .createSignedUrls(missingPaths, 3600);
 
   if (error || !Array.isArray(data)) return map;
 
@@ -215,9 +176,7 @@ export async function fetchRecordingBlob(rec, onProgress) {
   }
 
   let blob = null;
-  if (isLocalRec(rec)) {
-    blob = await getLocalRecordingBlob(rec.id);
-  } else if (supabase) {
+  if (supabase) {
     if (!rec.storage_path) {
       throw new Error("No cloud recording file found for this entry");
     }
@@ -286,10 +245,6 @@ export async function renameRecording(recId, rawTitle) {
   if (!cleanTitle) throw new Error("Title cannot be empty");
   if (cleanTitle.length > 100) throw new Error("Title can be at most 100 characters");
 
-  if (String(recId || "").startsWith("local_")) {
-    return renameLocalRecording(recId, cleanTitle);
-  }
-
   if (supabase) {
     if (recordingsTableUnavailable) {
       throw new Error("Recordings table is unavailable");
@@ -320,16 +275,6 @@ export async function deleteRecording(rec) {
   invalidateRecordingsCache();
   const cacheKey = rec?.storage_path || String(rec?.id || "");
   if (cacheKey) recordingBlobCache.delete(cacheKey);
-  if (isLocalRec(rec)) {
-    const p = rec?.storage_path || `local://${rec?.id}`;
-    const thumbHit = thumbUrlsCache.get(p);
-    if (thumbHit?.isObjectUrl && thumbHit.url) {
-      URL.revokeObjectURL(thumbHit.url);
-    }
-    thumbUrlsCache.delete(p);
-    await deleteLocalRecording(rec.id);
-    return;
-  }
   if (supabase) {
     if (recordingsTableUnavailable) return;
     if (rec.storage_path) {

@@ -5,7 +5,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+psycopg2://postgres:postgres@localhost:5432/vertex_recorder"
     SECRET_KEY: str = "change-me-in-production"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
-    CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
+    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000"
     UPLOAD_DIR: str = "uploads"
     MAX_UPLOAD_MB: int = 2048
     LOG_LEVEL: str = "INFO"
@@ -27,7 +27,14 @@ class Settings(BaseSettings):
     INITIAL_ADMIN_EMAIL: str = ""
     INITIAL_ADMIN_PASSWORD: str = ""
     INITIAL_ADMIN_NAME: str = "Platform Administrator"
+    FRONTEND_BASE_URL: str = "http://localhost:5173"
     ACTIVE_USER_WINDOW_MINUTES: int = 15
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    SMTP_USE_TLS: bool = True
 
     # AI Image & Video Upscaler
     UPSCALER_STORAGE_BACKEND: str = "local"  # local | supabase | s3

@@ -70,19 +70,8 @@ def _actual_resolution_case():
     return case(
         (and_(Recording.width == 1280, Recording.height == 720), "720p (1280x720)"),
         (and_(Recording.width == 1920, Recording.height == 1080), "1080p (1920x1080)"),
-        (and_(Recording.width == 2560, Recording.height == 1440), "1440p (2560x1440)"),
+        (and_(Recording.width == 2560, Recording.height == 1440), "2K (2560x1440)"),
         (and_(Recording.width == 3840, Recording.height == 2160), "4K (3840x2160)"),
-        else_="Other / Custom",
-    )
-
-
-def _selected_resolution_case():
-    q = func.lower(func.coalesce(Recording.selected_quality, Recording.quality, ""))
-    return case(
-        (q == "720p", "720p (1280x720)"),
-        (q == "1080p", "1080p (1920x1080)"),
-        (q.in_(["2k", "1440p"]), "1440p (2560x1440)"),
-        (q == "4k", "4K (3840x2160)"),
         else_="Other / Custom",
     )
 
@@ -105,6 +94,7 @@ def get_overview_metrics(
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     week_start = now - timedelta(days=7)
     month_start = now - timedelta(days=30)
+    calendar_month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     year_start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
     active_cutoff = now - timedelta(minutes=settings.ACTIVE_USER_WINDOW_MINUTES)
     dau_cutoff = now - timedelta(hours=24)
@@ -113,7 +103,12 @@ def get_overview_metrics(
     # --- A. User Analytics ---
     total_users = db.scalar(select(func.count(User.id))) or 0
     logged_in_users = db.scalar(select(func.count(User.id)).where(User.last_login_at.is_not(None))) or 0
-    currently_active_users = db.scalar(select(func.count(User.id)).where(User.last_active_at >= active_cutoff)) or 0
+    currently_active_users = db.scalar(
+        select(func.count(User.id)).where(
+            User.status == "active",
+            User.last_active_at >= active_cutoff,
+        )
+    ) or 0
     dau = db.scalar(select(func.count(User.id)).where(User.last_active_at >= dau_cutoff)) or 0
     mau = db.scalar(select(func.count(User.id)).where(User.last_active_at >= mau_cutoff)) or 0
     new_today = db.scalar(select(func.count(User.id)).where(User.created_at >= today_start)) or 0
@@ -145,6 +140,9 @@ def get_overview_metrics(
         ).where(rec_filter)
     ).one()
     total_recordings_all = db.scalar(select(func.count(Recording.id))) or 0
+    total_storage_all_time = db.scalar(
+        select(func.coalesce(func.sum(Recording.size_bytes), 0))
+    ) or 0
     recordings_in_range = int(rec_agg[0] or 0)
     total_duration_seconds = int(rec_agg[1] or 0)
     avg_duration_seconds = round(float(rec_agg[2] or 0.0), 1)
@@ -157,6 +155,29 @@ def get_overview_metrics(
         if prev_start and prev_end
         else None
     )
+
+    activity_days: dict[str, dict[str, Any]] = {}
+    registration_day = func.date(User.created_at)
+    registration_rows = db.execute(
+        select(registration_day, func.count(User.id))
+        .where(_time_filter(User.created_at, start_dt, end_dt))
+        .group_by(registration_day)
+        .order_by(registration_day.asc())
+    ).all()
+    for day, count in registration_rows:
+        activity_days.setdefault(str(day), {"date": str(day), "registrations": 0, "recordings": 0})
+        activity_days[str(day)]["registrations"] = int(count)
+
+    recording_day = func.date(Recording.created_at)
+    recording_rows = db.execute(
+        select(recording_day, func.count(Recording.id))
+        .where(rec_filter)
+        .group_by(recording_day)
+        .order_by(recording_day.asc())
+    ).all()
+    for day, count in recording_rows:
+        activity_days.setdefault(str(day), {"date": str(day), "registrations": 0, "recordings": 0})
+        activity_days[str(day)]["recordings"] = int(count)
 
     # --- C. Resolution Analytics ---
     res_bucket = _actual_resolution_case().label("bucket")
@@ -206,7 +227,8 @@ def get_overview_metrics(
     for cycle, price in mrr_cents_rows:
         mrr_cents += int(price / 12) if cycle == "annual" else int(price)
 
-    # --- E. Revenue Overview (strictly from verified succeeded/refunded payments) ---
+    # --- E. Revenue Overview (from persisted payment records) ---
+    payment_record_count = db.scalar(select(func.count(Payment.id))) or 0
     total_rev_cents = db.scalar(
         select(func.coalesce(func.sum(Payment.amount_cents), 0)).where(Payment.status == "succeeded")
     ) or 0
@@ -217,7 +239,7 @@ def get_overview_metrics(
     ) or 0
     rev_month_cents = db.scalar(
         select(func.coalesce(func.sum(Payment.amount_cents), 0)).where(
-            Payment.status == "succeeded", Payment.paid_at >= month_start
+            Payment.status == "succeeded", Payment.paid_at >= calendar_month_start
         )
     ) or 0
     rev_year_cents = db.scalar(
@@ -238,7 +260,9 @@ def get_overview_metrics(
         .where(Payment.status == "succeeded", SubscriptionPlan.billing_cycle == "annual")
     ) or 0
     refunds_cents = db.scalar(
-        select(func.coalesce(func.sum(Payment.refunded_amount_cents), 0)).where(Payment.status == "refunded")
+        select(func.coalesce(func.sum(Payment.refunded_amount_cents), 0)).where(
+            Payment.refunded_amount_cents > 0
+        )
     ) or 0
     rev_in_range_cents = db.scalar(
         select(func.coalesce(func.sum(Payment.amount_cents), 0)).where(
@@ -281,6 +305,7 @@ def get_overview_metrics(
             "total_duration_seconds": total_duration_seconds,
             "avg_duration_seconds": avg_duration_seconds,
             "total_storage_bytes": total_storage_bytes,
+            "total_storage_all_time_bytes": int(total_storage_all_time),
             "avg_storage_per_user_bytes": avg_storage_per_user,
             "growth_pct": pct_growth(recordings_in_range, rec_prev_range),
         },
@@ -312,7 +337,11 @@ def get_overview_metrics(
             "cancellations_count": int(cancelled_subs),
             "revenue_in_range_cents": int(rev_in_range_cents),
             "growth_pct": pct_growth(rev_in_range_cents, rev_prev_range_cents),
-            "has_billing_data": total_rev_cents > 0 or refunds_cents > 0,
+            "has_billing_data": payment_record_count > 0,
+            "payment_record_count": int(payment_record_count),
+        },
+        "activity": {
+            "daily_trend": [activity_days[day] for day in sorted(activity_days)],
         },
     }
 
@@ -324,9 +353,8 @@ def get_recording_analytics(
     end_date: str | None = None,
 ) -> dict[str, Any]:
     start_dt, end_dt, _, _, range_label = resolve_date_window(preset, start_date, end_date)
-    rec_filter = _time_filter(Recording.created_at, start_dt, end_date and end_dt or end_dt)
+    rec_filter = _time_filter(Recording.created_at, start_dt, end_dt)
 
-    # Daily trend
     day_col = func.date(Recording.created_at).label("day")
     trend_rows = db.execute(
         select(
@@ -340,48 +368,7 @@ def get_recording_analytics(
         .order_by(day_col.asc())
     ).all()
 
-    # Duration distribution buckets
-    dur_bucket = case(
-        (Recording.duration_seconds < 60, "< 1 min"),
-        (Recording.duration_seconds < 300, "1 - 5 min"),
-        (Recording.duration_seconds < 900, "5 - 15 min"),
-        (Recording.duration_seconds < 1800, "15 - 30 min"),
-        else_="30+ min",
-    ).label("dur_bucket")
-    dur_rows = db.execute(
-        select(dur_bucket, func.count(Recording.id)).where(rec_filter).group_by(dur_bucket)
-    ).all()
-
-    # Format distribution
-    fmt_col = func.upper(func.coalesce(Recording.format, "WEBM")).label("fmt")
-    fmt_rows = db.execute(
-        select(fmt_col, func.count(Recording.id)).where(rec_filter).group_by(fmt_col)
-    ).all()
-
-    # Most active recording users
-    top_users_rows = db.execute(
-        select(
-            User.id,
-            User.full_name,
-            User.email,
-            func.count(Recording.id).label("cnt"),
-            func.coalesce(func.sum(Recording.duration_seconds), 0).label("dur"),
-            func.coalesce(func.sum(Recording.size_bytes), 0).label("bytes"),
-        )
-        .join(Recording, Recording.user_id == User.id)
-        .where(rec_filter)
-        .group_by(User.id, User.full_name, User.email)
-        .order_by(func.count(Recording.id).desc())
-        .limit(10)
-    ).all()
-
-    # Free vs Premium recording activity
-    active_prem_user_ids = select(Subscription.user_id).where(Subscription.status == "active")
-    prem_count = db.scalar(
-        select(func.count(Recording.id)).where(rec_filter, Recording.user_id.in_(active_prem_user_ids))
-    ) or 0
     total_count = db.scalar(select(func.count(Recording.id)).where(rec_filter)) or 0
-    free_count = max(0, int(total_count) - int(prem_count))
 
     agg = db.execute(
         select(
@@ -404,23 +391,6 @@ def get_recording_analytics(
             }
             for r in trend_rows
         ],
-        "duration_distribution": [{"bucket": r[0], "count": int(r[1])} for r in dur_rows],
-        "format_distribution": [{"format": r[0], "count": int(r[1])} for r in fmt_rows],
-        "free_vs_premium": [
-            {"tier": "Free", "recordings": int(free_count)},
-            {"tier": "Premium", "recordings": int(prem_count)},
-        ],
-        "top_users": [
-            {
-                "user_id": str(r[0]),
-                "full_name": r[1],
-                "email": r[2],
-                "recordings": int(r[3]),
-                "total_duration_seconds": int(r[4]),
-                "total_storage_bytes": int(r[5]),
-            }
-            for r in top_users_rows
-        ],
     }
 
 
@@ -434,59 +404,21 @@ def get_resolution_analytics(
     rec_filter = _time_filter(Recording.created_at, start_dt, end_dt)
 
     actual_col = _actual_resolution_case().label("actual_res")
-    selected_col = _selected_resolution_case().label("selected_res")
-
     total = db.scalar(select(func.count(Recording.id)).where(rec_filter)) or 0
     actual_rows = db.execute(
-        select(
-            actual_col,
-            func.count(Recording.id),
-            func.count(distinct(Recording.user_id)),
-        )
+        select(actual_col, func.count(Recording.id))
         .where(rec_filter)
         .group_by(actual_col)
         .order_by(func.count(Recording.id).desc())
     ).all()
-
-    selected_rows = db.execute(
-        select(
-            selected_col,
-            func.count(Recording.id),
-            func.count(distinct(Recording.user_id)),
-        )
-        .where(rec_filter)
-        .group_by(selected_col)
-        .order_by(func.count(Recording.id).desc())
-    ).all()
-
-    # Selected vs Actual mismatch pairs
-    pair_rows = db.execute(
-        select(
-            selected_col,
-            actual_col,
-            func.count(Recording.id),
-        )
-        .where(rec_filter)
-        .group_by(selected_col, actual_col)
-        .order_by(func.count(Recording.id).desc())
-        .limit(20)
-    ).all()
-
-    # Resolution usage trend over time
-    day_col = func.date(Recording.created_at).label("day")
-    trend_rows = db.execute(
-        select(day_col, actual_col, func.count(Recording.id))
-        .where(rec_filter)
-        .group_by(day_col, actual_col)
-        .order_by(day_col.asc())
-    ).all()
-
-    trend_map: dict[str, dict[str, Any]] = {}
-    for day, res_name, cnt in trend_rows:
-        key = str(day)
-        if key not in trend_map:
-            trend_map[key] = {"date": key}
-        trend_map[key][res_name] = int(cnt)
+    counts = {str(row[0]): int(row[1]) for row in actual_rows}
+    categories = (
+        "720p (1280x720)",
+        "1080p (1920x1080)",
+        "2K (2560x1440)",
+        "4K (3840x2160)",
+        "Other / Custom",
+    )
 
     return {
         "range": range_label,
@@ -494,27 +426,12 @@ def get_resolution_analytics(
         "most_popular_actual": actual_rows[0][0] if actual_rows else None,
         "actual_breakdown": [
             {
-                "resolution": r[0],
-                "sessions": int(r[1]),
-                "unique_users": int(r[2]),
-                "percentage": round((r[1] / total) * 100.0, 1) if total > 0 else 0.0,
+                "resolution": resolution,
+                "sessions": counts.get(resolution, 0),
+                "percentage": round((counts.get(resolution, 0) / total) * 100.0, 1) if total > 0 else 0.0,
             }
-            for r in actual_rows
+            for resolution in categories
         ],
-        "selected_breakdown": [
-            {
-                "resolution": r[0],
-                "sessions": int(r[1]),
-                "unique_users": int(r[2]),
-                "percentage": round((r[1] / total) * 100.0, 1) if total > 0 else 0.0,
-            }
-            for r in selected_rows
-        ],
-        "selected_vs_actual": [
-            {"selected": r[0], "actual": r[1], "sessions": int(r[2])}
-            for r in pair_rows
-        ],
-        "trend": list(trend_map.values()),
     }
 
 
@@ -555,7 +472,10 @@ def get_revenue_analytics(
         select(
             day_col,
             func.coalesce(func.sum(case((Payment.status == "succeeded", Payment.amount_cents), else_=0)), 0),
-            func.coalesce(func.sum(case((Payment.status == "refunded", Payment.refunded_amount_cents), else_=0)), 0),
+            func.coalesce(
+                func.sum(case((Payment.refunded_amount_cents > 0, Payment.refunded_amount_cents), else_=0)),
+                0,
+            ),
         )
         .where(pay_filter)
         .group_by(day_col)
@@ -575,10 +495,22 @@ def get_revenue_analytics(
     ).all()
 
     status_counts = db.execute(
-        select(Payment.status, func.count(Payment.id), func.coalesce(func.sum(Payment.amount_cents), 0))
+        select(
+            Payment.status,
+            func.count(Payment.id),
+            func.coalesce(func.sum(Payment.amount_cents), 0),
+            func.coalesce(func.sum(Payment.refunded_amount_cents), 0),
+        )
         .where(pay_filter)
         .group_by(Payment.status)
     ).all()
+
+    refund_summary = db.execute(
+        select(
+            func.count(Payment.id),
+            func.coalesce(func.sum(Payment.refunded_amount_cents), 0),
+        ).where(pay_filter, Payment.refunded_amount_cents > 0)
+    ).one()
 
     overview = get_overview_metrics(db, preset, start_date, end_date)
 
@@ -594,7 +526,16 @@ def get_revenue_analytics(
             for r in plan_rows
         ],
         "status_breakdown": [
-            {"status": r[0], "count": int(r[1]), "amount_cents": int(r[2])}
+            {
+                "status": r[0],
+                "count": int(r[1]),
+                "amount_cents": int(r[2]),
+                "refunded_amount_cents": int(r[3]),
+            }
             for r in status_counts
         ],
+        "refunds": {
+            "count": int(refund_summary[0]),
+            "amount_cents": int(refund_summary[1]),
+        },
     }

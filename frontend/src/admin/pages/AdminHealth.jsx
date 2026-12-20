@@ -1,142 +1,222 @@
 import { useCallback, useEffect, useState } from "react";
-import { Database, Film, HardDrive, Server, Users } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { AlertTriangle, RefreshCw, Sparkles } from "lucide-react";
 import { adminApi, adminErrMsg } from "../adminApi";
-import {
-  EmptyState,
-  ErrorState,
-  fmtBytes,
-  fmtDateTime,
-  fmtNumber,
-  Panel,
-  StatCard,
-  StatusBadge,
-} from "../components/AdminUI";
+import { EmptyState, fmtBytes, fmtDateTime, Panel, StatusBadge } from "../components/AdminUI";
+
+function HealthFact({ label, children }) {
+  return (
+    <div>
+      <dt className="text-sm text-[#A1A1AA]">{label}</dt>
+      <dd className="mt-1 text-sm font-medium text-[#F5F5F5]">{children}</dd>
+    </div>
+  );
+}
+
+function statusLabel(status) {
+  return {
+    operational: "Available",
+    connected: "Connected",
+    available: "Available",
+    configured_unverified: "Configured · not verified",
+    not_configured: "Not configured",
+    unmonitored: "Not monitored",
+    unavailable: "Unavailable",
+    disconnected: "Disconnected",
+    degraded: "Degraded",
+  }[status] || status || "Unavailable";
+}
 
 export default function AdminHealth() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [lastUpdated, setLastUpdated] = useState(null);
 
-  const fetchHealth = useCallback(async () => {
+  const fetchHealth = useCallback(async (signal) => {
     setLoading(true);
     setError("");
     try {
-      const res = await adminApi.get("/admin/system/health");
-      setData(res.data);
+      const response = await adminApi.get("/admin/system/health", { signal });
+      setData(response.data);
+      setLastUpdated(response.data.last_successful_at || new Date().toISOString());
     } catch (err) {
-      setError(adminErrMsg(err));
+      if (!signal?.aborted) setError(adminErrMsg(err));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchHealth();
+    const controller = new AbortController();
+    fetchHealth(controller.signal);
+    return () => controller.abort();
   }, [fetchHealth]);
 
-  if (error) return <ErrorState message={error} onRetry={fetchHealth} />;
-
-  const diskPct =
-    data?.disk_total_bytes > 0
-      ? ((data.disk_used_bytes / data.disk_total_bytes) * 100).toFixed(1)
-      : "0.0";
+  const errors = data?.recent_errors || [];
+  const services = data?.ai_services || [];
+  const storageAvailable = data?.disk_total_bytes != null;
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <StatCard
-          loading={loading}
-          title="Backend API"
-          value={data?.api_status === "operational" ? "Operational" : "Degraded"}
-          subtitle="FastAPI service status"
-          icon={Server}
-          highlight
-        />
-        <StatCard
-          loading={loading}
-          title="Database"
-          value={data?.database_status === "connected" ? "Connected" : "Disconnected"}
-          subtitle={data?.database_latency_ms != null ? `Latency: ${data.database_latency_ms} ms` : "Checking..."}
-          icon={Database}
-        />
-        <StatCard
-          loading={loading}
-          title="Registered Users"
-          value={fmtNumber(data?.total_users)}
-          subtitle="Total accounts"
-          icon={Users}
-        />
-        <StatCard
-          loading={loading}
-          title="Stored Recordings"
-          value={fmtNumber(data?.total_recordings)}
-          subtitle={fmtBytes(data?.recordings_storage_bytes)}
-          icon={Film}
-        />
-        <StatCard
-          loading={loading}
-          title="Disk Utilization"
-          value={`${diskPct}%`}
-          subtitle={`${fmtBytes(data?.disk_free_bytes)} free`}
-          icon={HardDrive}
-        />
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-semibold tracking-tight text-[#F5F5F5]">System Activity</h2>
+          <p className="mt-1 text-sm text-[#A1A1AA]">Service health and recorded system errors.</p>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <span className="text-sm text-[#A1A1AA]" aria-live="polite">
+            {lastUpdated ? `Last successful check · ${fmtDateTime(lastUpdated)}` : "Not checked yet"}
+          </span>
+          <button
+            type="button"
+            onClick={() => fetchHealth()}
+            disabled={loading}
+            aria-label="Refresh system health"
+            className="inline-flex min-h-10 items-center gap-2 rounded-md border border-neutral-800 bg-[#101010] px-4 text-sm font-medium text-[#F5F5F5] hover:border-[#D4AF37]/50 hover:text-[#D4AF37] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+            Refresh
+          </button>
+        </div>
       </div>
 
-      <Panel title="API 5xx Error Trends" subtitle="Daily server-side error count">
-        {loading ? (
-          <div className="h-56 animate-pulse rounded bg-neutral-900" />
-        ) : (data?.error_trends || []).length === 0 ? (
-          <EmptyState title="No server errors recorded" message="All monitored API endpoints are operating cleanly." />
-        ) : (
-          <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.error_trends}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#262626" />
-                <XAxis dataKey="date" stroke="#A1A1AA" fontSize={11} />
-                <YAxis stroke="#A1A1AA" fontSize={11} />
-                <Tooltip contentStyle={{ backgroundColor: "#101010", border: "1px solid #333", fontSize: 12 }} />
-                <Bar dataKey="errors" name="5xx Errors" fill="#EF4444" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-      </Panel>
+      {error && (
+        <div role="alert" className="rounded-md border border-rose-500/30 bg-rose-950/15 px-4 py-3 text-sm text-rose-200">
+          {data ? `Refresh failed: ${error}. Showing the last successful check.` : error}
+        </div>
+      )}
+      {loading && !data && (
+        <div role="status" className="rounded-lg border border-neutral-800 bg-[#171717] px-5 py-8 text-sm text-[#A1A1AA]">
+          Checking system health…
+        </div>
+      )}
+      {!data && !loading && error && (
+        <div className="rounded-lg border border-neutral-800 bg-[#171717] px-5 py-5 text-sm text-[#A1A1AA]">
+          Use Refresh to try again.
+        </div>
+      )}
 
-      <Panel title="Recent Application Errors" subtitle="Latest 5xx responses captured by backend middleware">
-        {loading ? (
-          <div className="h-32 animate-pulse rounded bg-neutral-900" />
-        ) : (data?.recent_errors || []).length === 0 ? (
-          <EmptyState title="Zero recent application errors" />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-neutral-800 text-[#A1A1AA]">
-                  <th className="pb-2.5 pr-3 font-medium">Status</th>
-                  <th className="pb-2.5 pr-3 font-medium">Method</th>
-                  <th className="pb-2.5 pr-3 font-medium">Path</th>
-                  <th className="pb-2.5 pr-3 font-medium">Detail</th>
-                  <th className="pb-2.5 font-medium">Timestamp</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-800/60">
-                {data.recent_errors.map((e) => (
-                  <tr key={e.id} className="hover:bg-neutral-900/50">
-                    <td className="py-2.5 pr-3">
-                      <StatusBadge status={String(e.status_code)} />
-                    </td>
-                    <td className="py-2.5 pr-3 font-mono text-[#D4AF37]">{e.method}</td>
-                    <td className="py-2.5 pr-3 font-mono text-[#F5F5F5]">{e.path}</td>
-                    <td className="py-2.5 pr-3 text-[#A1A1AA]">{e.detail}</td>
-                    <td className="py-2.5 text-[#A1A1AA] whitespace-nowrap">{fmtDateTime(e.created_at)}</td>
-                  </tr>
+      {data && (
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          <Panel title="Backend API Health">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <StatusBadge status={data.api_status} label={statusLabel(data.api_status)} />
+              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <HealthFact label="Response time">
+                  {data.api_latency_ms == null ? "Not reported" : `${data.api_latency_ms} ms`}
+                </HealthFact>
+                <HealthFact label="Last successful check">
+                  {fmtDateTime(data.last_successful_at || lastUpdated)}
+                </HealthFact>
+              </dl>
+            </div>
+          </Panel>
+
+          <Panel title="Database Health">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <StatusBadge status={data.database_status} label={statusLabel(data.database_status)} />
+              <HealthFact label="Query response time">
+                {data.database_latency_ms == null ? "Not available" : `${data.database_latency_ms} ms`}
+              </HealthFact>
+            </div>
+          </Panel>
+
+          <Panel title="Recording Storage">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <StatusBadge status={data.storage_status} label={statusLabel(data.storage_status)} />
+              <dl className="grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-2">
+                <HealthFact label="Provider">{data.storage_provider || "Not reported"}</HealthFact>
+                <HealthFact label="Capacity">
+                  {storageAvailable
+                    ? `${fmtBytes(data.disk_used_bytes)} used · ${fmtBytes(data.disk_free_bytes)} free of ${fmtBytes(data.disk_total_bytes)}`
+                    : "Not available"}
+                </HealthFact>
+              </dl>
+            </div>
+          </Panel>
+
+          {data.worker && (
+            <Panel title="Background Worker">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <StatusBadge status={data.worker.status} label={statusLabel(data.worker.status)} />
+                  <p className="mt-2 text-sm text-[#A1A1AA]">
+                    {data.worker.heartbeat_monitored
+                      ? "Worker health is monitored."
+                      : "The worker is configured, but its process heartbeat is not monitored."}
+                  </p>
+                </div>
+                <dl className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-3">
+                  <HealthFact label="Pending jobs">{data.worker.queued_jobs}</HealthFact>
+                  <HealthFact label="Processing">{data.worker.processing_jobs}</HealthFact>
+                  <HealthFact label="Failed jobs">{data.worker.failed_jobs}</HealthFact>
+                </dl>
+              </div>
+            </Panel>
+          )}
+
+          <Panel title="AI and Upscaling Services">
+            {services.length === 0 ? (
+              <EmptyState title="Service status is unavailable" />
+            ) : (
+              <ul className="divide-y divide-neutral-800/80">
+                {services.map((service) => {
+                  const serviceGroup = service.name === "Gemini API" ? "AI services" : "Upscaling";
+                  const lastFailure = errors.find((item) => item.service === serviceGroup);
+                  return (
+                    <li key={service.name} className="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <Sparkles size={17} className="mt-0.5 shrink-0 text-[#D4AF37]" />
+                        <div>
+                          <h3 className="text-sm font-medium text-[#F5F5F5]">{service.name}</h3>
+                          <p className="mt-1 text-sm text-[#A1A1AA]">
+                            {lastFailure
+                              ? `Last recorded failure · ${fmtDateTime(lastFailure.created_at)}`
+                              : service.status === "configured_unverified"
+                                ? "Configuration is present; connection has not been tested."
+                                : service.status === "not_configured"
+                                  ? "Configuration is missing."
+                                  : "Service is not available."}
+                          </p>
+                        </div>
+                      </div>
+                      <StatusBadge status={service.status} label={statusLabel(service.status)} />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Panel>
+
+          <Panel title="System Error History" className="xl:col-span-2">
+            {errors.length === 0 ? (
+              <EmptyState
+                title={data.database_status === "connected" ? "No recent system errors" : "Error history is unavailable"}
+                message={data.database_status === "connected"
+                  ? "Recorded server errors will appear here."
+                  : "The database is disconnected, so saved error history cannot be checked."}
+              />
+            ) : (
+              <ul className="divide-y divide-neutral-800/80">
+                {errors.map((item) => (
+                  <li key={item.id} className="grid grid-cols-1 gap-2 py-4 first:pt-0 last:pb-0 md:grid-cols-[1fr_auto] md:items-start">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <AlertTriangle size={17} className="mt-0.5 shrink-0 text-rose-300" />
+                      <div>
+                        <p className="text-sm font-medium text-[#F5F5F5]">{item.description}</p>
+                        <p className="mt-1 text-sm text-[#A1A1AA]">
+                          {item.type} · {item.service} · {fmtDateTime(item.created_at)}
+                        </p>
+                      </div>
+                    </div>
+                    <StatusBadge status={item.severity} label={item.severity} />
+                  </li>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
+              </ul>
+            )}
+          </Panel>
+        </div>
+      )}
     </div>
   );
 }

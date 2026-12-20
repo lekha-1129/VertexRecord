@@ -10,6 +10,7 @@ import getpass
 import os
 from sqlalchemy import select
 from .database import SessionLocal, ensure_schema
+from .config import settings
 from .models import AdminUser
 from .schemas import check_password
 from .security import hash_password
@@ -26,6 +27,8 @@ def main() -> None:
     email = (args.email or input("Admin email: ")).strip().lower()
     if not email or "@" not in email:
         raise SystemExit("Valid admin email is required.")
+    if email == settings.INITIAL_ADMIN_EMAIL.strip().lower() and args.role != "super_admin":
+        raise SystemExit("The configured primary administrator must remain a Super Admin.")
 
     password = args.password or getpass.getpass("Admin password (8-64 chars, upper/lower/digit/special): ")
     check_password(password)

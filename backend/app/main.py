@@ -9,6 +9,7 @@ from .middleware.auth import verify_supabase_or_local_jwt
 from .models import ApiErrorLog
 from .routes import admin, ai, auth, recordings, upscaler
 from .services.admin_seed import seed_initial_admin
+from .services.admin_notifications import notify_admins
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
@@ -38,39 +39,45 @@ app.add_middleware(
 )
 
 
+def _record_api_error(request: Request, status_code: int, detail: str) -> None:
+    with SessionLocal() as db:
+        entry = ApiErrorLog(
+            method=request.method[:10],
+            path=request.url.path[:255],
+            status_code=status_code,
+            detail=detail[:255],
+        )
+        db.add(entry)
+        db.flush()
+        notify_admins(
+            db,
+            title="Backend service error",
+            message=f"{request.method} {request.url.path} returned HTTP {status_code}.",
+            category="system",
+            severity="critical" if status_code >= 500 else "warning",
+            source_event=f"api-error:{entry.id}",
+            recipient_roles={"admin", "super_admin"},
+            related_entity_id=str(entry.id),
+            href="/admin/system-activity",
+        )
+        db.commit()
+
+
 @app.middleware("http")
 async def log_server_errors(request: Request, call_next):
     try:
         response = await call_next(request)
         if response.status_code >= 500:
             try:
-                with SessionLocal() as db:
-                    db.add(
-                        ApiErrorLog(
-                            method=request.method[:10],
-                            path=request.url.path[:255],
-                            status_code=response.status_code,
-                            detail=f"HTTP {response.status_code}",
-                        )
-                    )
-                    db.commit()
+                _record_api_error(request, response.status_code, f"HTTP {response.status_code}")
             except Exception:
-                pass
+                logging.getLogger(__name__).exception("Failed to persist API error and admin notification")
         return response
     except Exception as exc:
         try:
-            with SessionLocal() as db:
-                db.add(
-                    ApiErrorLog(
-                        method=request.method[:10],
-                        path=request.url.path[:255],
-                        status_code=500,
-                        detail=str(exc)[:255],
-                    )
-                )
-                db.commit()
+            _record_api_error(request, 500, str(exc))
         except Exception:
-            pass
+            logging.getLogger(__name__).exception("Failed to persist API error and admin notification")
         raise
 
 

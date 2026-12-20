@@ -4,6 +4,7 @@ import bcrypt
 import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from .config import settings
 from .database import get_db
@@ -11,6 +12,39 @@ from .models import AdminUser, User
 
 bearer = HTTPBearer(auto_error=False)
 ADMIN_ROLES = {"super_admin", "admin", "analyst"}
+ADMIN_PERMISSIONS = {
+    "super_admin": {"*"},
+    "admin": {
+        "analytics:read",
+        "recordings:analytics",
+        "recordings:read",
+        "resolutions:read",
+        "revenue:read",
+        "users:read",
+        "users:manage",
+        "user_activity:read",
+        "subscriptions:read",
+        "payments:read",
+        "admin_activity:read",
+        "notifications:read",
+        "system:read",
+        "settings:read",
+        "exports:analytics",
+        "exports:users",
+        "exports:subscriptions",
+        "exports:payments",
+    },
+    "analyst": {
+        "analytics:read",
+        "recordings:analytics",
+        "resolutions:read",
+        "revenue:read",
+        "payments:read",
+        "notifications:read",
+        "exports:analytics",
+        "exports:payments",
+    },
+}
 
 
 def hash_password(p: str) -> str:
@@ -87,9 +121,43 @@ def get_current_admin(
     except (jwt.PyJWTError, KeyError, ValueError):
         raise err
     admin = db.get(AdminUser, aid)
-    if not admin or not admin.is_active or admin.role not in ADMIN_ROLES:
+    if not admin:
+        raise err
+    if not admin.is_active:
+        raise HTTPException(401, "Administrator account has been disabled.")
+    if admin.role not in ADMIN_ROLES:
         raise HTTPException(403, "Administrator access required.")
     return admin
+
+
+def admin_permissions(role: str) -> set[str]:
+    return ADMIN_PERMISSIONS.get(role, set())
+
+
+def require_permissions(*permissions: str):
+    def _dep(admin: AdminUser = Depends(get_current_admin)) -> AdminUser:
+        granted = admin_permissions(admin.role)
+        if "*" not in granted and not set(permissions).issubset(granted):
+            raise HTTPException(403, "Insufficient administrator permissions.")
+        return admin
+
+    return _dep
+
+
+def require_primary_admin(
+    admin: AdminUser = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+) -> AdminUser:
+    email = settings.INITIAL_ADMIN_EMAIL.strip().lower()
+    if not email:
+        raise HTTPException(503, "Primary administrator is not configured.")
+
+    primary = db.scalar(select(AdminUser).where(func.lower(AdminUser.email) == email))
+    if not primary or not primary.is_active or primary.role != "super_admin":
+        raise HTTPException(503, "Primary administrator is not configured correctly.")
+    if primary.id != admin.id:
+        raise HTTPException(403, "Only the primary administrator can manage administrators.")
+    return primary
 
 
 def require_roles(*roles: str):

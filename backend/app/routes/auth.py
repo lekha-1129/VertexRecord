@@ -8,6 +8,7 @@ from ..database import get_db
 from ..models import ActivityLog, LoginHistory, User
 from ..schemas import LoginIn, RegisterIn, TokenOut, UserOut
 from ..security import create_token, get_current_user, hash_password, verify_password
+from ..services.admin_notifications import notify_admins
 
 MAX_ATTEMPTS, LOCK_MINUTES = 5, 15
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -38,13 +39,24 @@ def register(data: RegisterIn, request: Request, db: Session = Depends(get_db)):
         db.flush()
         ip, ua = _client_info(request)
         db.add(LoginHistory(user_id=user.id, ip_address=ip, user_agent=ua, success=True))
-        db.add(
-            ActivityLog(
-                user_id=user.id,
-                event_type="user_registered",
-                description=f"New user registered: {user.full_name} ({user.email})",
-                severity="info",
-            )
+        activity = ActivityLog(
+            user_id=user.id,
+            event_type="user_registered",
+            description=f"New user registered: {user.full_name} ({user.email})",
+            severity="info",
+        )
+        db.add(activity)
+        db.flush()
+        notify_admins(
+            db,
+            title="New user registration",
+            message=f"{user.full_name} ({user.email}) registered.",
+            category="user",
+            severity="info",
+            source_event=f"activity:{activity.id}",
+            recipient_roles={"admin", "super_admin"},
+            related_entity_id=str(user.id),
+            href=f"/admin/users/{user.id}",
         )
         db.commit()
     except IntegrityError:
@@ -71,13 +83,24 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
             if user.failed_attempts >= MAX_ATTEMPTS:
                 user.locked_until = now + timedelta(minutes=LOCK_MINUTES)
                 user.failed_attempts = 0
-                db.add(
-                    ActivityLog(
-                        user_id=user.id,
-                        event_type="account_locked",
-                        description=f"User locked out after {MAX_ATTEMPTS} failed login attempts: {user.email}",
-                        severity="warning",
-                    )
+                activity = ActivityLog(
+                    user_id=user.id,
+                    event_type="account_locked",
+                    description=f"User locked out after {MAX_ATTEMPTS} failed login attempts: {user.email}",
+                    severity="warning",
+                )
+                db.add(activity)
+                db.flush()
+                notify_admins(
+                    db,
+                    title="Repeated failed login attempts",
+                    message=f"{user.email} was locked out after repeated failed login attempts.",
+                    category="user",
+                    severity="warning",
+                    source_event=f"activity:{activity.id}",
+                    recipient_roles={"admin", "super_admin"},
+                    related_entity_id=str(user.id),
+                    href=f"/admin/users/{user.id}",
                 )
             db.add(LoginHistory(user_id=user.id, ip_address=ip, user_agent=ua, success=False))
             db.commit()

@@ -121,6 +121,15 @@ def get_file(rec_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depe
     path = UPLOAD_DIR / rec.file_name
     if not path.exists():
         raise HTTPException(410, "The video file is no longer available")
+    db.add(
+        ActivityLog(
+            user_id=user.id,
+            event_type="recording_downloaded",
+            description=f"Recording downloaded: '{rec.title}'",
+            severity="info",
+        )
+    )
+    db.commit()
     return FileResponse(path, media_type=rec.mime_type)
 
 
@@ -132,7 +141,16 @@ def rename_recording(
     user: User = Depends(get_current_user),
 ):
     rec = owned(db, rec_id, user)
+    old_title = rec.title
     rec.title = payload.title
+    db.add(
+        ActivityLog(
+            user_id=user.id,
+            event_type="recording_renamed",
+            description=f"Recording renamed from '{old_title}' to '{payload.title}'",
+            severity="info",
+        )
+    )
     db.commit()
     db.refresh(rec)
     return rec
@@ -142,5 +160,13 @@ def rename_recording(
 def delete(rec_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     rec = owned(db, rec_id, user)
     (UPLOAD_DIR / rec.file_name).unlink(missing_ok=True)
+    db.add(
+        ActivityLog(
+            user_id=user.id,
+            event_type="recording_deleted",
+            description=f"Recording deleted: '{rec.title}'",
+            severity="warning",
+        )
+    )
     db.delete(rec)
     db.commit()

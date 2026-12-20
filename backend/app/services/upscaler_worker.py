@@ -12,6 +12,7 @@ from pathlib import Path
 from ..config import settings
 from ..database import SessionLocal
 from ..models import UpscaleJob
+from .admin_notifications import notify_admins
 from .image_upscaler import process_image_upscale
 from .upscaler_storage import upscaler_storage
 from .video_upscaler import process_video_upscale
@@ -57,9 +58,21 @@ def _update_job(job_id: str, **fields) -> None:
             return
         if job.status == "cancelled":
             return
+        previous_status = job.status
         for k, v in fields.items():
             setattr(job, k, v)
         job.updated_at = datetime.now(timezone.utc)
+        if fields.get("status") == "failed" and previous_status != "failed":
+            notify_admins(
+                db,
+                title="Upscaler job failed",
+                message=f"A {job.media_type} upscaling job failed. Review System Activity for service status.",
+                category="recording",
+                severity="warning",
+                source_event=f"upscale-job-failed:{job.id}",
+                related_entity_id=str(job.id),
+                href="/admin/recordings",
+            )
         db.commit()
 
 

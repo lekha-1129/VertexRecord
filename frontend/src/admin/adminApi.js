@@ -28,11 +28,17 @@ adminApi.interceptors.response.use(
 );
 
 export const adminErrMsg = (e) => {
-  if (!e?.response) return "Cannot reach the backend server.";
+  if (!e?.response) return "Unable to connect to the server. Check your connection and try again.";
   const d = e.response.data?.detail || e.response.data?.error?.message;
+  if (e.response.status === 401) {
+    if (e.config?.url?.includes("/admin/auth/login") && typeof d === "string") return d;
+    return "Your administrator session expired. Sign in again.";
+  }
+  if (e.response.status >= 500) return "The server could not complete this request. Try again shortly.";
   if (typeof d === "string") return d;
   if (Array.isArray(d)) return d.map((x) => x.msg?.replace("Value error, ", "") || String(x)).join(". ");
-  return "Request failed. Please try again.";
+  if (e.response.status === 403) return "You do not have permission to complete this action.";
+  return "The request could not be completed. Please try again.";
 };
 
 export async function downloadAdminCsv(path, params = {}, filename = "export.csv") {

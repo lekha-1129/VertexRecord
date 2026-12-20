@@ -25,6 +25,43 @@ body {
   color: var(--vr-text);
 }
 
+#admin-console .text-xs {
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+#admin-console main p,
+#admin-login p,
+#admin-activation p {
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+#admin-console [class~="text-[10px]"] {
+  font-size: 0.6875rem;
+  line-height: 1rem;
+}
+
+#admin-console [class~="text-[11px]"] {
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+}
+
+#admin-console table {
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+#admin-console table .text-xs {
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+#admin-console :where(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--vr-accent);
+  outline-offset: 2px;
+}
+
 @layer components {
   .glass {
     @apply bg-[#202020]/80 backdrop-blur-xl border border-[#303030] rounded-[12px] shadow-lg shadow-black/40;
