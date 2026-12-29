@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     VIDEO2X_BIN: str = "video2x"
     UPSCALER_GPU_ENABLED: bool = False
 
+    # Razorpay Payments
+    RAZORPAY_KEY_ID: str = ""
+    RAZORPAY_KEY_SECRET: str = ""
+    RAZORPAY_CURRENCY: str = "INR"
+
     model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
 

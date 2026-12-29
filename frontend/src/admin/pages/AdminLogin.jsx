@@ -40,9 +40,11 @@ export default function AdminLogin() {
     <div id="admin-login" className="flex min-h-screen items-center justify-center bg-[#090909] px-4 py-12 text-[#F5F5F5]">
       <div className="w-full max-w-md rounded-lg border border-neutral-800 bg-[#121212] p-8 shadow-2xl">
         <div className="flex flex-col items-center text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/10 text-[#D4AF37]">
-            <Shield size={22} />
-          </div>
+          <img
+            src="/jm-logo.png"
+            alt="JM Logo"
+            className="h-12 w-12 rounded-lg border border-[#D4AF37]/40 bg-white object-contain p-1 shadow-md"
+          />
           <h1 className="mt-4 text-xl font-semibold tracking-tight text-[#F5F5F5]">
             Administrator sign in
           </h1>

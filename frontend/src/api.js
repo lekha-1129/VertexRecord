@@ -3,9 +3,17 @@ import { supabase } from "./supabase";
 
 export const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || "http://localhost:8000/api" });
 
-api.interceptors.request.use((cfg) => {
-  const t = localStorage.getItem("vc_token");
-  if (t) cfg.headers.Authorization = `Bearer ${t}`;
+api.interceptors.request.use(async (cfg) => {
+  let token = localStorage.getItem("vc_token");
+  if (!token && supabase) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      token = data?.session?.access_token || "";
+    } catch {
+      token = "";
+    }
+  }
+  if (token) cfg.headers.Authorization = `Bearer ${token}`;
   return cfg;
 });
 

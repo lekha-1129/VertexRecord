@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { ShieldCheck } from "lucide-react";
+import { ShieldCheck, Crown } from "lucide-react";
 import { supabase } from "../supabase";
 import { isMissingSchemaError } from "../utils/supabaseErrors";
+import { useSubscription } from "../SubscriptionContext";
 
 const STORAGE_KEY = "vc_notification_filter_enabled";
 let profilesFilterColumnUnavailable = false;
 
 export default function NotificationHidingSetting({ onChange }) {
+  const { isPremium, openUpgradeModal } = useSubscription();
   const [enabled, setEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -49,6 +51,10 @@ export default function NotificationHidingSetting({ onChange }) {
   }, []);
 
   const toggle = async () => {
+    if (!enabled && !isPremium) {
+      openUpgradeModal("Hide Notifications in Recording");
+      return;
+    }
     const next = !enabled;
     setEnabled(next);
     setSaving(true);
@@ -82,7 +88,14 @@ export default function NotificationHidingSetting({ onChange }) {
             <ShieldCheck size={18} />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-white">Hide Notifications in Recording</h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-bold text-white">Hide Notifications in Recording</h3>
+              {!isPremium && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#F5D66E]/40 bg-[#F5D66E]/15 px-2 py-0.5 text-[10px] font-bold text-[#F5D66E]">
+                  <Crown size={10} /> PRO
+                </span>
+              )}
+            </div>
             <p className="mt-1 text-xs text-slate-400">
               Automatically detect and mask supported desktop notification overlays in your recorded video. Notifications may still appear on your computer screen.
             </p>

@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Download, Monitor, Pause, Play, Save, Scissors, Square, Trash2, Volume2, VolumeX } from "lucide-react";
+import { Download, Monitor, Pause, Play, Save, Scissors, Square, Trash2, Volume2, VolumeX, Crown } from "lucide-react";
 import NotificationHidingSetting from "./NotificationHidingSetting";
 import WebcamSettings from "./WebcamSettings";
 import { QUALITIES, FPS_OPTIONS, fmtBytes, fmtDuration } from "../constants";
 import { useRecorder } from "../RecorderContext";
+import { useSubscription } from "../SubscriptionContext";
 import VideoEditor from "./editor/VideoEditor";
 import { Button } from "./ui";
 
 export default function Recorder({ onSaved }) {
+  const { isPremium, openUpgradeModal } = useSubscription();
   const countdownRef = useRef(null);
   const [showDiscardModal, setShowDiscardModal] = useState(false);
   const {
@@ -100,13 +102,20 @@ export default function Recorder({ onSaved }) {
               <div className="col-span-4 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Recording FPS</div>
               {FPS_OPTIONS.map((f) => {
                 const on = f.id === fpsId;
+                const locked = f.id === "120" && !isPremium;
                 return (
-                  <button key={f.id} role="radio" aria-checked={on} onClick={() => setFpsId(f.id)} disabled={phase === "countdown"}
+                  <button key={f.id} role="radio" aria-checked={on} onClick={() => (locked ? openUpgradeModal("120 FPS Ultra Recording") : setFpsId(f.id))} disabled={phase === "countdown"}
                     className={`relative rounded-2xl border p-3 text-left transition ${on ? "border-transparent text-[#080808]" : "border-white/10 text-white hover:border-[#F5D66E]/40 hover:bg-white/5"}`}>
                     {on && <motion.span layoutId="fps-active" className="absolute inset-0 rounded-2xl bg-[#F5D66E]" transition={{ type: "spring", stiffness: 350, damping: 30 }} />}
                     <div className="relative flex items-center gap-2">
                       <span className="relative block text-lg font-extrabold">{f.label}</span>
-                      {f.experimental && <span className={`text-[10px] border rounded-full px-1.5 py-0.5 ${on ? "border-[#080808]/30 text-[#080808]/80" : "border-white/20 text-slate-400"}`}>experimental</span>}
+                      {locked ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold rounded-full px-1.5 py-0.5 bg-[#F5D66E]/20 text-[#F5D66E] border border-[#F5D66E]/40">
+                          <Crown size={10} /> PRO
+                        </span>
+                      ) : f.experimental ? (
+                        <span className={`text-[10px] border rounded-full px-1.5 py-0.5 ${on ? "border-[#080808]/30 text-[#080808]/80" : "border-white/20 text-slate-400"}`}>experimental</span>
+                      ) : null}
                       {on && <span className="ml-auto text-xs font-semibold text-[#080808]/80">selected</span>}
                     </div>
                     <span className={`relative block text-xs ${on ? "text-[#080808]/80" : "text-slate-500"}`}>{f.tag}</span>

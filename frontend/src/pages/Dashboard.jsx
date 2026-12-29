@@ -16,8 +16,11 @@ import {
   MoreVertical,
   Heart,
   Scissors,
+  Crown,
+  HardDrive,
 } from "lucide-react";
 import { useAuth } from "../AuthContext";
+import { useSubscription } from "../SubscriptionContext";
 import { supabase } from "../supabase";
 import { fmtBytes, fmtDuration } from "../constants";
 import Recorder from "../components/Recorder";
@@ -69,6 +72,7 @@ export default function Dashboard() {
     }
   }, [location.state, location.hash]);
   const { user } = useAuth();
+  const { isPremium, storageLimitBytes, openUpgradeModal } = useSubscription();
   const outlet = useOutletContext();
   const refreshKey = outlet?.refreshKey ?? 0;
   const [items, setItems] = useState(null);
@@ -317,6 +321,35 @@ export default function Dashboard() {
           <p className="text-xs font-semibold text-[#737373] uppercase tracking-wider">Total Downloads</p>
           <p className="mt-1 text-2xl font-extrabold text-white tabular-nums">{liveStats.totalDownloads}</p>
         </div>
+      </div>
+
+      <div className="flex flex-col gap-4 rounded-[14px] border border-[#F5D66E]/30 bg-gradient-to-r from-[#202020] via-[#1c1b16] to-[#202020] p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F5D66E]/15 text-[#F5D66E]">
+            {isPremium ? <Crown size={20} /> : <HardDrive size={20} />}
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-white">
+                {isPremium ? "Vertex Pro Plan Active" : "Free Plan Storage"}
+              </span>
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                isPremium ? "bg-[#F5D66E] text-[#080808]" : "border border-[#F5D66E]/40 text-[#F5D66E]"
+              }`}>
+                {isPremium ? "PRO" : "FREE"}
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-[#A3A3A3]">
+              Using {fmtBytes((items || []).reduce((acc, r) => acc + (Number(r.size_bytes) || 0), 0))} of {fmtBytes(storageLimitBytes)}
+              {!isPremium && " · Upgrade for 10 GB storage, 4K upscaling, 120 FPS & notification hiding"}
+            </p>
+          </div>
+        </div>
+        {!isPremium && (
+          <Button variant="primary" onClick={() => openUpgradeModal("Vertex Pro Features")} className="!px-4 !py-2.5 shrink-0">
+            <Crown size={15} /> Upgrade to Pro
+          </Button>
+        )}
       </div>
 
       <section className="rounded-[16px] border border-[#303030] bg-[#202020] p-6">

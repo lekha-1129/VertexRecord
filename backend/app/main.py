@@ -7,7 +7,7 @@ from .core.exceptions import register_exception_handlers
 from .database import SessionLocal, ensure_schema
 from .middleware.auth import verify_supabase_or_local_jwt
 from .models import ApiErrorLog
-from .routes import admin, ai, auth, recordings, upscaler
+from .routes import admin, ai, auth, payments, recordings, upscaler
 from .services.admin_seed import seed_initial_admin
 from .services.admin_notifications import notify_admins
 from .services.supabase_sync import sync_from_supabase
@@ -88,6 +88,7 @@ app.include_router(recordings.router)
 app.include_router(ai.router)
 app.include_router(admin.router)
 app.include_router(upscaler.router)
+app.include_router(payments.router)
 
 
 @app.get("/health")

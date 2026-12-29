@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { api, errMsg } from "../api";
+import { useSubscription } from "../SubscriptionContext";
 
 const PRESETS = [
   { id: "balanced", label: "Balanced", desc: "Good visual quality & smaller file" },
@@ -97,6 +98,7 @@ function VideoComparePreview({ beforeUrl, afterUrl }) {
 }
 
 export default function UpscalerPage() {
+  const { isPremium, openUpgradeModal } = useSubscription();
   const [mediaType, setMediaType] = useState("image");
   const [sourceMode, setSourceMode] = useState("upload");
   const [file, setFile] = useState(null);
@@ -477,12 +479,13 @@ export default function UpscalerPage() {
                 <div className="grid grid-cols-3 gap-2">
                   {["2x", "4x", "custom"].map((m) => {
                     const selected = scaleMode === m;
+                    const locked = m === "4x" && !isPremium;
                     return (
                       <button
                         key={m}
                         type="button"
                         aria-pressed={selected}
-                        onClick={() => setScaleMode(m)}
+                        onClick={() => (locked ? openUpgradeModal("4K AI Image Upscaling") : setScaleMode(m))}
                         style={{
                           backgroundColor: selected ? "var(--accent-muted)" : "var(--surface-background)",
                           borderColor: selected ? "var(--accent-color)" : "var(--border-color)",
@@ -491,6 +494,7 @@ export default function UpscalerPage() {
                         className="rounded-xl border px-3 py-2 text-xs font-semibold transition hover:brightness-105"
                       >
                         {m === "custom" ? "Custom" : `${m.toUpperCase()} Upscale`}
+                        {locked ? " · PRO" : ""}
                       </button>
                     );
                   })}
@@ -528,12 +532,13 @@ export default function UpscalerPage() {
               <div className="grid grid-cols-4 gap-2">
                 {["720p", "1080p", "1440p", "4k"].map((res) => {
                   const selected = targetResolution === res;
+                  const locked = res === "4k" && !isPremium;
                   return (
                     <button
                       key={res}
                       type="button"
                       aria-pressed={selected}
-                      onClick={() => setTargetResolution(res)}
+                      onClick={() => (locked ? openUpgradeModal("4K AI Video Upscaling") : setTargetResolution(res))}
                       style={{
                         backgroundColor: selected ? "var(--accent-muted)" : "var(--surface-background)",
                         borderColor: selected ? "var(--accent-color)" : "var(--border-color)",
@@ -541,7 +546,7 @@ export default function UpscalerPage() {
                       }}
                       className="rounded-xl border px-2 py-2 text-xs font-semibold uppercase transition hover:brightness-105"
                     >
-                      {res}
+                      {res}{locked ? " · PRO" : ""}
                     </button>
                   );
                 })}

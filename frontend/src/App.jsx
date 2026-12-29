@@ -4,6 +4,7 @@ import { Toaster } from "react-hot-toast";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { AdminAuthProvider, useAdminAuth } from "./admin/AdminAuthContext";
+import { SubscriptionProvider } from "./SubscriptionContext";
 
 const AppLayout = lazy(() => import("./components/AppLayout"));
 const Login = lazy(() => import("./pages/Login"));
@@ -14,6 +15,7 @@ const LibraryPage = lazy(() => import("./pages/LibraryPage"));
 const FavoritesPage = lazy(() => import("./pages/FavoritesPage"));
 const UpscalerPage = lazy(() => import("./pages/UpscalerPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const AboutPage = lazy(() => import("./pages/AboutPage"));
 const AdminLayout = lazy(() => import("./admin/components/AdminLayout"));
 const AdminLogin = lazy(() => import("./admin/pages/AdminLogin"));
 const AdminOverview = lazy(() => import("./admin/pages/AdminConsoleOverview"));
@@ -72,7 +74,8 @@ function AdminGuest({ children }) {
 export default function App() {
   return (
     <AdminAuthProvider>
-      <Toaster
+      <SubscriptionProvider>
+        <Toaster
         position="top-right"
         toastOptions={{
           style: {
@@ -120,10 +123,12 @@ export default function App() {
             <Route path="/upscaler" element={<UpscalerPage />} />
             <Route path="/favorites" element={<FavoritesPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/about" element={<AboutPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
+      </SubscriptionProvider>
     </AdminAuthProvider>
   );
 }

@@ -237,9 +237,11 @@ export default function AdminLayout() {
     <div className="flex h-full flex-col bg-[#101010] border-r border-neutral-800/90">
       <div className="flex h-16 items-center justify-between border-b border-neutral-800/80 px-4">
         <div className="flex items-center gap-2.5 overflow-hidden">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#D4AF37]/40 bg-[#D4AF37]/10 text-[#D4AF37]">
-            <Shield size={16} />
-          </div>
+          <img
+            src="/jm-logo.png"
+            alt="JM Logo"
+            className="h-8 w-8 shrink-0 rounded-md bg-white object-contain p-0.5 border border-[#D4AF37]/40"
+          />
           {(!collapsed || mobile) && (
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold tracking-wide text-[#F5F5F5]">

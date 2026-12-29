@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import { Home, Scissors, Library as LibraryIcon, Heart, Sparkles, Settings, LogOut, Menu, X } from "lucide-react";
+import { Home, Scissors, Library as LibraryIcon, Heart, Sparkles, Settings, Info, LogOut, Menu, X, Crown } from "lucide-react";
 import { useAuth } from "../../AuthContext";
+import { useSubscription } from "../../SubscriptionContext";
 import { Button } from "./Button";
 import { Logo } from "../ui";
 
@@ -12,10 +13,12 @@ const NAV_ITEMS = [
   { to: "/favorites", label: "Favorites", icon: Heart },
   { to: "/upscaler", label: "AI Upscaler", icon: Sparkles },
   { to: "/settings", label: "Settings", icon: Settings },
+  { to: "/about", label: "About", icon: Info },
 ];
 
 export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) {
   const { logout, user } = useAuth();
+  const { isPremium, openUpgradeModal } = useSubscription();
   const location = useLocation();
 
   const handleSignOut = async () => {
@@ -62,7 +65,20 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
           })}
         </nav>
 
-        <div className="mt-auto border-t border-[#303030] py-4 px-2">
+        <div className="mt-auto border-t border-[#303030] py-4 px-2 space-y-2">
+          <button
+            type="button"
+            onClick={() => openUpgradeModal("Vertex Pro Features")}
+            title={collapsed ? (isPremium ? "Pro Active" : "Upgrade to Pro") : undefined}
+            className={`flex w-full items-center gap-3 rounded-[10px] py-2.5 text-sm font-semibold transition-all duration-200 ${
+              isPremium
+                ? "bg-[#F5D66E]/15 text-[#F5D66E] border border-[#F5D66E]/30"
+                : "bg-[#F5D66E] text-[#080808] hover:bg-[#d9b54a]"
+            } ${collapsed ? "justify-center px-2" : "px-3"}`}
+          >
+            <Crown size={16} className="shrink-0" />
+            {!collapsed && <span>{isPremium ? "Pro Plan Active" : "Upgrade to Pro"}</span>}
+          </button>
           <button
             type="button"
             onClick={handleSignOut}
