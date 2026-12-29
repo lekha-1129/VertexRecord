@@ -93,13 +93,18 @@ const FloatingToolbar = memo(function FloatingToolbar({
     <>
       <div
         ref={barRef}
-        style={{ transform: `translate3d(${posRef.current.x}px, ${posRef.current.y}px, 0)` }}
+        style={{
+          transform: `translate3d(${posRef.current.x}px, ${posRef.current.y}px, 0)`,
+          backgroundColor: "color-mix(in srgb, var(--card-background) 94%, transparent)",
+          borderColor: "var(--border-color)",
+          color: "var(--primary-text)",
+        }}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
         onFocus={handlePointerEnter}
         onBlur={handlePointerLeave}
         onClick={() => !expanded && setExpanded(true)}
-        className="fixed left-0 top-0 z-50 flex items-center gap-2 rounded-full border border-[#303030] bg-[#141414]/95 px-3 py-2 text-white shadow-[0_12px_36px_rgba(0,0,0,0.65)] ring-1 ring-white/5 backdrop-blur-xl transition-all duration-200 will-change-transform"
+        className="fixed left-0 top-0 z-50 flex items-center gap-2 rounded-full border px-3 py-2 shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/5 backdrop-blur-xl transition-all duration-200 will-change-transform"
       >
         <button
           type="button"

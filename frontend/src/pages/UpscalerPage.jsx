@@ -52,13 +52,13 @@ function ImageCompareSlider({ beforeUrl, afterUrl }) {
           <img src={beforeUrl} alt="Original" className="h-full w-full object-contain" />
         </div>
         <div
-          className="pointer-events-none absolute inset-y-0 w-0.5 bg-indigo-400 shadow-[0_0_12px_rgba(129,140,248,0.9)]"
+          className="pointer-events-none absolute inset-y-0 w-0.5 bg-[#FACC15] shadow-[0_0_12px_rgba(250,204,21,0.9)]"
           style={{ left: `${pos}%` }}
         />
         <span className="absolute left-3 top-3 rounded-lg bg-black/75 px-2.5 py-1 text-xs font-semibold text-slate-200">
           Original
         </span>
-        <span className="absolute right-3 top-3 rounded-lg bg-indigo-600/85 px-2.5 py-1 text-xs font-semibold text-white">
+        <span className="absolute right-3 top-3 rounded-lg bg-[#FACC15] px-2.5 py-1 text-xs font-semibold text-[#141414]">
           Enhanced
         </span>
       </div>
@@ -71,7 +71,7 @@ function ImageCompareSlider({ beforeUrl, afterUrl }) {
           value={pos}
           onChange={(e) => setPos(Number(e.target.value))}
           aria-label="Before and after comparison slider"
-          className="w-full accent-indigo-500"
+          className="w-full accent-[#FACC15]"
         />
         <span className="text-xs text-slate-400">After</span>
       </div>
@@ -86,8 +86,8 @@ function VideoComparePreview({ beforeUrl, afterUrl }) {
         <div className="border-b border-white/10 px-3 py-1.5 text-xs font-semibold text-slate-300">Original</div>
         <video src={beforeUrl} controls className="aspect-video w-full bg-black object-contain" />
       </div>
-      <div className="overflow-hidden rounded-2xl border border-indigo-400/30 bg-black/40">
-        <div className="border-b border-indigo-400/20 bg-indigo-500/10 px-3 py-1.5 text-xs font-semibold text-indigo-300">
+      <div className="overflow-hidden rounded-2xl border border-[#FACC15]/30 bg-black/40">
+        <div className="border-b border-[#FACC15]/20 bg-[#FACC15]/10 px-3 py-1.5 text-xs font-semibold text-[#FACC15]">
           Enhanced
         </div>
         <video src={afterUrl} controls className="aspect-video w-full bg-black object-contain" />
@@ -319,7 +319,7 @@ export default function UpscalerPage() {
     <div className="mx-auto max-w-6xl space-y-6 px-5 py-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-3 py-1 text-xs font-semibold text-indigo-300">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#FACC15]/30 bg-[#FACC15]/10 px-3 py-1 text-xs font-semibold text-[#FACC15]">
             <Sparkles size={14} />
             AI Upscaler & Smart Compression
           </div>
@@ -349,57 +349,81 @@ export default function UpscalerPage() {
         <div className="space-y-5 rounded-2xl border border-white/10 bg-ink-900/70 p-5">
           {/* Mode */}
           <div>
-            <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">Media Mode</label>
+            <label
+              className="mb-2 block text-xs font-semibold uppercase tracking-wider"
+              style={{ color: "var(--secondary-text)" }}
+            >
+              Media Mode
+            </label>
             <div className="grid grid-cols-2 gap-2">
               {[
                 { id: "image", label: "Image", icon: ImageIcon },
                 { id: "video", label: "Video", icon: Film },
-              ].map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setMediaType(id)}
-                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${
-                    mediaType === id
-                      ? "border-indigo-400/50 bg-indigo-500/20 text-white"
-                      : "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
-                  }`}
-                >
-                  <Icon size={16} />
-                  {label}
-                </button>
-              ))}
+              ].map(({ id, label, icon: Icon }) => {
+                const selected = mediaType === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setMediaType(id)}
+                    style={{
+                      backgroundColor: selected ? "var(--accent-color)" : "var(--surface-background)",
+                      borderColor: selected ? "var(--accent-color)" : "var(--border-color)",
+                      color: selected ? "var(--accent-foreground)" : "var(--primary-text)",
+                    }}
+                    className="flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition hover:brightness-105"
+                  >
+                    <Icon size={16} />
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* Source */}
           <div>
-            <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">Source</label>
+            <label
+              className="mb-2 block text-xs font-semibold uppercase tracking-wider"
+              style={{ color: "var(--secondary-text)" }}
+            >
+              Source
+            </label>
             <div className="mb-3 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setSourceMode("upload")}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
-                  sourceMode === "upload" ? "border-indigo-400/50 bg-indigo-500/20 text-white" : "border-white/10 text-slate-300"
-                }`}
-              >
-                <Upload size={14} /> Upload File
-              </button>
-              <button
-                type="button"
-                onClick={() => setSourceMode("library")}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
-                  sourceMode === "library" ? "border-indigo-400/50 bg-indigo-500/20 text-white" : "border-white/10 text-slate-300"
-                }`}
-              >
-                <FolderOpen size={14} /> Media Library
-              </button>
+              {[
+                { id: "upload", label: "Upload File", icon: Upload },
+                { id: "library", label: "Media Library", icon: FolderOpen },
+              ].map(({ id, label, icon: Icon }) => {
+                const selected = sourceMode === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setSourceMode(id)}
+                    style={{
+                      backgroundColor: selected ? "var(--accent-muted)" : "var(--surface-background)",
+                      borderColor: selected ? "var(--accent-color)" : "var(--border-color)",
+                      color: selected ? "var(--accent-text)" : "var(--primary-text)",
+                    }}
+                    className="flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:brightness-105"
+                  >
+                    <Icon size={14} /> {label}
+                  </button>
+                );
+              })}
             </div>
 
             {sourceMode === "upload" ? (
               <div
                 onClick={() => fileInputRef.current?.click()}
-                className="cursor-pointer rounded-xl border border-dashed border-white/20 bg-white/5 p-4 text-center transition hover:border-indigo-400/50"
+                style={{
+                  backgroundColor: "var(--input-background)",
+                  borderColor: "var(--border-color)",
+                  color: "var(--primary-text)",
+                }}
+                className="cursor-pointer rounded-xl border border-dashed p-4 text-center transition hover:border-[#FACC15]"
               >
                 <input
                   ref={fileInputRef}
@@ -408,9 +432,11 @@ export default function UpscalerPage() {
                   className="hidden"
                   onChange={(e) => setFile(e.target.files?.[0] || null)}
                 />
-                <p className="text-sm font-medium text-slate-200">{file ? file.name : `Click to choose a ${mediaType} file`}</p>
+                <p className="text-sm font-medium" style={{ color: "var(--primary-text)" }}>
+                  {file ? file.name : `Click to choose a ${mediaType} file`}
+                </p>
                 {file && (
-                  <p className="mt-1 text-xs text-slate-400">
+                  <p className="mt-1 text-xs" style={{ color: "var(--muted-text)" }}>
                     {formatBytes(file.size)}
                     {localInfo?.width ? ` · ${localInfo.width}×${localInfo.height}` : ""}
                     {localInfo?.duration ? ` · ${localInfo.duration.toFixed(1)}s` : ""}
@@ -421,7 +447,12 @@ export default function UpscalerPage() {
               <select
                 value={selectedRecordingId}
                 onChange={(e) => setSelectedRecordingId(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-ink-950 px-3 py-2.5 text-sm text-white"
+                style={{
+                  backgroundColor: "var(--input-background)",
+                  borderColor: "var(--border-color)",
+                  color: "var(--input-text)",
+                }}
+                className="w-full rounded-xl border px-3 py-2.5 text-sm outline-none"
               >
                 <option value="">Select from Media Library...</option>
                 {libraryItems.map((rec) => (
@@ -435,24 +466,34 @@ export default function UpscalerPage() {
 
           {/* Resolution */}
           <div>
-            <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+            <label
+              className="mb-2 block text-xs font-semibold uppercase tracking-wider"
+              style={{ color: "var(--secondary-text)" }}
+            >
               Output Resolution
             </label>
             {mediaType === "image" ? (
               <div className="space-y-2">
                 <div className="grid grid-cols-3 gap-2">
-                  {["2x", "4x", "custom"].map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setScaleMode(m)}
-                      className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
-                        scaleMode === m ? "border-indigo-400/50 bg-indigo-500/20 text-white" : "border-white/10 text-slate-300"
-                      }`}
-                    >
-                      {m === "custom" ? "Custom" : `${m.toUpperCase()} Upscale`}
-                    </button>
-                  ))}
+                  {["2x", "4x", "custom"].map((m) => {
+                    const selected = scaleMode === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setScaleMode(m)}
+                        style={{
+                          backgroundColor: selected ? "var(--accent-muted)" : "var(--surface-background)",
+                          borderColor: selected ? "var(--accent-color)" : "var(--border-color)",
+                          color: selected ? "var(--accent-text)" : "var(--primary-text)",
+                        }}
+                        className="rounded-xl border px-3 py-2 text-xs font-semibold transition hover:brightness-105"
+                      >
+                        {m === "custom" ? "Custom" : `${m.toUpperCase()} Upscale`}
+                      </button>
+                    );
+                  })}
                 </div>
                 {scaleMode === "custom" && (
                   <div className="grid grid-cols-2 gap-2 pt-1">
@@ -461,69 +502,111 @@ export default function UpscalerPage() {
                       placeholder="Width (px)"
                       value={customWidth}
                       onChange={(e) => setCustomWidth(e.target.value)}
-                      className="rounded-xl border border-white/10 bg-ink-950 px-3 py-2 text-xs text-white"
+                      style={{
+                        backgroundColor: "var(--input-background)",
+                        borderColor: "var(--border-color)",
+                        color: "var(--input-text)",
+                      }}
+                      className="rounded-xl border px-3 py-2 text-xs outline-none"
                     />
                     <input
                       type="number"
                       placeholder="Height (px)"
                       value={customHeight}
                       onChange={(e) => setCustomHeight(e.target.value)}
-                      className="rounded-xl border border-white/10 bg-ink-950 px-3 py-2 text-xs text-white"
+                      style={{
+                        backgroundColor: "var(--input-background)",
+                        borderColor: "var(--border-color)",
+                        color: "var(--input-text)",
+                      }}
+                      className="rounded-xl border px-3 py-2 text-xs outline-none"
                     />
                   </div>
                 )}
               </div>
             ) : (
               <div className="grid grid-cols-4 gap-2">
-                {["720p", "1080p", "1440p", "4k"].map((res) => (
-                  <button
-                    key={res}
-                    type="button"
-                    onClick={() => setTargetResolution(res)}
-                    className={`rounded-xl border px-2 py-2 text-xs font-semibold uppercase ${
-                      targetResolution === res ? "border-indigo-400/50 bg-indigo-500/20 text-white" : "border-white/10 text-slate-300"
-                    }`}
-                  >
-                    {res}
-                  </button>
-                ))}
+                {["720p", "1080p", "1440p", "4k"].map((res) => {
+                  const selected = targetResolution === res;
+                  return (
+                    <button
+                      key={res}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setTargetResolution(res)}
+                      style={{
+                        backgroundColor: selected ? "var(--accent-muted)" : "var(--surface-background)",
+                        borderColor: selected ? "var(--accent-color)" : "var(--border-color)",
+                        color: selected ? "var(--accent-text)" : "var(--primary-text)",
+                      }}
+                      className="rounded-xl border px-2 py-2 text-xs font-semibold uppercase transition hover:brightness-105"
+                    >
+                      {res}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
 
           {/* Quality Presets */}
           <div>
-            <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+            <label
+              className="mb-2 block text-xs font-semibold uppercase tracking-wider"
+              style={{ color: "var(--secondary-text)" }}
+            >
               Quality & Compression Preset
             </label>
             <div className="grid grid-cols-2 gap-2">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setPreset(p.id)}
-                  className={`rounded-xl border p-2.5 text-left transition ${
-                    preset === p.id ? "border-indigo-400/50 bg-indigo-500/20 text-white" : "border-white/10 bg-white/5 text-slate-300"
-                  }`}
-                >
-                  <div className="text-xs font-semibold">{p.label}</div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">{p.desc}</div>
-                </button>
-              ))}
+              {PRESETS.map((p) => {
+                const selected = preset === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setPreset(p.id)}
+                    style={{
+                      backgroundColor: selected ? "var(--accent-muted)" : "var(--surface-background)",
+                      borderColor: selected ? "var(--accent-color)" : "var(--border-color)",
+                      color: "var(--primary-text)",
+                    }}
+                    className="rounded-xl border p-2.5 text-left transition hover:brightness-105"
+                  >
+                    <div
+                      className="text-xs font-bold"
+                      style={{ color: selected ? "var(--accent-text)" : "var(--primary-text)" }}
+                    >
+                      {p.label}
+                    </div>
+                    <div className="mt-0.5 text-[11px]" style={{ color: "var(--muted-text)" }}>
+                      {p.desc}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* Face Enhancement */}
-          <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-slate-300">
+          <label
+            style={{
+              backgroundColor: "var(--surface-background)",
+              borderColor: "var(--border-color)",
+            }}
+            className="flex items-start gap-2.5 rounded-xl border p-3 text-xs cursor-pointer"
+          >
             <input
               type="checkbox"
               checked={faceEnhancement}
               onChange={(e) => setFaceEnhancement(e.target.checked)}
-              className="mt-0.5 accent-indigo-500"
+              className="mt-0.5 accent-[#FACC15]"
             />
             <div>
-              <span className="font-semibold text-white">Face Enhancement (Optional)</span>
-              <p className="mt-0.5 text-[11px] text-amber-300/90">
+              <span className="font-semibold" style={{ color: "var(--primary-text)" }}>
+                Face Enhancement (Optional)
+              </span>
+              <p className="mt-0.5 text-[11px] font-medium" style={{ color: "var(--warning-color)" }}>
                 Warning: AI face enhancement may generate inaccurate facial details.
               </p>
             </div>
@@ -532,7 +615,7 @@ export default function UpscalerPage() {
           {/* Custom Advanced Settings */}
           {preset === "custom" && (
             <div className="space-y-3 rounded-xl border border-white/10 bg-ink-950/70 p-3.5 text-xs">
-              <div className="flex items-center gap-1.5 font-semibold text-indigo-300">
+              <div className="flex items-center gap-1.5 font-semibold text-[#FACC15]">
                 <SlidersHorizontal size={14} /> Advanced Settings
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -581,7 +664,7 @@ export default function UpscalerPage() {
                       max={98}
                       value={compressionQuality}
                       onChange={(e) => setCompressionQuality(Number(e.target.value))}
-                      className="w-full accent-indigo-500"
+                      className="w-full accent-[#FACC15]"
                     />
                   </div>
                 )}
@@ -600,7 +683,7 @@ export default function UpscalerPage() {
                     step={0.05}
                     value={enhancementStrength}
                     onChange={(e) => setEnhancementStrength(Number(e.target.value))}
-                    className="w-full accent-indigo-500"
+                    className="w-full accent-[#FACC15]"
                   />
                 </div>
                 <div>
@@ -615,7 +698,7 @@ export default function UpscalerPage() {
                     step={0.05}
                     value={noiseReduction}
                     onChange={(e) => setNoiseReduction(Number(e.target.value))}
-                    className="w-full accent-indigo-500"
+                    className="w-full accent-[#FACC15]"
                   />
                 </div>
                 <div>
@@ -630,7 +713,7 @@ export default function UpscalerPage() {
                     step={0.05}
                     value={sharpening}
                     onChange={(e) => setSharpening(Number(e.target.value))}
-                    className="w-full accent-indigo-500"
+                    className="w-full accent-[#FACC15]"
                   />
                 </div>
               </div>
@@ -655,7 +738,12 @@ export default function UpscalerPage() {
             type="button"
             disabled={submitting}
             onClick={handleStart}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:bg-indigo-400 disabled:opacity-50"
+            style={{
+              backgroundColor: submitting ? "var(--disabled-background)" : "var(--button-background)",
+              color: submitting ? "var(--disabled-text)" : "var(--button-text)",
+              boxShadow: submitting ? "none" : "0 8px 24px rgba(var(--accent-rgb), 0.25)",
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition hover:brightness-95"
           >
             {submitting ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
             {submitting ? "Starting..." : "Start Upscaling"}
@@ -666,7 +754,7 @@ export default function UpscalerPage() {
         <div className="space-y-5">
           {!activeJob ? (
             <div className="flex min-h-[420px] flex-col items-center justify-center rounded-2xl border border-white/10 bg-ink-900/40 p-8 text-center">
-              <Sparkles size={36} className="text-indigo-400/70" />
+              <Sparkles size={36} className="text-[#FACC15]/80" />
               <h2 className="mt-3 text-lg font-semibold text-white">Ready to Upscale</h2>
               <p className="mt-1 max-w-md text-sm text-slate-400">
                 Upload an image or video, or pick one from your Media Library, then click Start Upscaling.
@@ -680,7 +768,7 @@ export default function UpscalerPage() {
                   <p className="text-xs text-slate-400">{activeJob.stage_message}</p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold capitalize text-indigo-300">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold capitalize text-[#FACC15]">
                     {ACTIVE_STATUSES.has(activeJob.status) && <Loader2 size={12} className="animate-spin" />}
                     {activeJob.status === "completed" && <CheckCircle2 size={12} className="text-emerald-400" />}
                     {activeJob.status === "failed" && <XCircle size={12} className="text-rose-400" />}
@@ -701,7 +789,7 @@ export default function UpscalerPage() {
               {ACTIVE_STATUSES.has(activeJob.status) && (
                 <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
                   <div
-                    className="h-full bg-indigo-500 transition-all duration-300"
+                    className="h-full bg-[#FACC15] transition-all duration-300"
                     style={{ width: `${activeJob.progress}%` }}
                   />
                 </div>
@@ -755,7 +843,7 @@ export default function UpscalerPage() {
                     </div>
                     <div className="rounded-xl border border-white/10 bg-white/5 p-3">
                       <div className="text-[11px] text-slate-400">Size Change</div>
-                      <div className="mt-1 text-xs font-semibold text-indigo-300">
+                      <div className="mt-1 text-xs font-semibold text-[#FACC15]">
                         {activeJob.size_diff_percent > 0 ? `+${activeJob.size_diff_percent}%` : `${activeJob.size_diff_percent}%`}
                       </div>
                     </div>
@@ -771,7 +859,7 @@ export default function UpscalerPage() {
                     <button
                       type="button"
                       onClick={handleDownload}
-                      className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-400"
+                      className="inline-flex items-center gap-2 rounded-xl bg-[#FACC15] px-4 py-2 text-xs font-semibold text-[#141414] hover:bg-[#F5D66E]"
                     >
                       <Download size={14} /> Download
                     </button>
@@ -809,7 +897,7 @@ export default function UpscalerPage() {
                     type="button"
                     onClick={() => setActiveJob(j)}
                     className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
-                      activeJob?.id === j.id ? "border-indigo-400/50 bg-indigo-500/15 text-white" : "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
+                      activeJob?.id === j.id ? "border-[#FACC15]/60 bg-[#FACC15]/15 text-white" : "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
                     }`}
                   >
                     <span className="truncate font-medium">{j.source_filename}</span>

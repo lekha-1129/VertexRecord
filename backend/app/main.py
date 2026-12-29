@@ -10,6 +10,7 @@ from .models import ApiErrorLog
 from .routes import admin, ai, auth, recordings, upscaler
 from .services.admin_seed import seed_initial_admin
 from .services.admin_notifications import notify_admins
+from .services.supabase_sync import sync_from_supabase
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
@@ -23,6 +24,7 @@ async def lifespan(_: FastAPI):
         ensure_schema()
         with SessionLocal() as db:
             seed_initial_admin(db)
+            sync_from_supabase(db, force=True)
     except Exception as exc:
         logging.getLogger(__name__).warning("Database initialization skipped (%s)", exc)
     yield

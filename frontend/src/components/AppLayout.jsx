@@ -61,7 +61,10 @@ export default function AppLayout() {
 
   return (
     <RecorderProvider onSaved={bumpRefresh}>
-      <div className="min-h-screen bg-[#080808] text-white">
+      <div
+        className="min-h-screen transition-colors duration-200"
+        style={{ backgroundColor: "var(--app-background)", color: "var(--primary-text)" }}
+      >
         {!editorImmersive && (
           <Sidebar collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} />
         )}

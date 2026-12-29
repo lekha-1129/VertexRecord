@@ -18,6 +18,7 @@ import { useAuth } from "../AuthContext";
 import { QUALITIES, FPS_OPTIONS, fmtBytes } from "../constants";
 import { supabase } from "../supabase";
 import { Button } from "../components/ui/Button";
+import AppearanceSettings from "../components/settings/AppearanceSettings";
 import toast from "react-hot-toast";
 
 function ToggleSwitch({ id, checked, onChange, label }) {
@@ -143,8 +144,11 @@ export default function SettingsPage() {
     <section className="space-y-6">
       <div>
         <h1 className="text-3xl font-extrabold tracking-tight text-white">Settings</h1>
-        <p className="mt-1 text-sm text-[#737373]">Manage your account, recording preferences, and storage.</p>
+        <p className="mt-1 text-sm text-[#737373]">Manage your account, appearance & themes, recording preferences, and storage.</p>
       </div>
+
+      {/* Appearance & Themes */}
+      <AppearanceSettings />
 
       {/* Profile */}
       <section className="rounded-[16px] border border-[#303030] bg-[#202020] p-6">

@@ -31,8 +31,11 @@ const AdminSettings = lazy(() => import("./admin/pages/AdminSettings"));
 const AdminActivate = lazy(() => import("./admin/pages/AdminActivate"));
 
 const Splash = () => (
-  <div className="grid min-h-screen place-items-center bg-[#090909]">
-    <Loader2 className="animate-spin text-[#D4AF37]" size={32} />
+  <div
+    className="grid min-h-screen place-items-center"
+    style={{ backgroundColor: "var(--app-background)" }}
+  >
+    <Loader2 className="animate-spin" style={{ color: "var(--accent-color)" }} size={32} />
   </div>
 );
 
@@ -73,9 +76,9 @@ export default function App() {
         position="top-right"
         toastOptions={{
           style: {
-            background: "#171717",
-            color: "#F5F5F5",
-            border: "1px solid rgba(212,175,55,0.25)",
+            background: "var(--card-background)",
+            color: "var(--primary-text)",
+            border: "1px solid var(--accent-border)",
           },
         }}
       />

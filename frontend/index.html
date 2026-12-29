@@ -7,6 +7,69 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Caveat:wght@400;600;700&family=Fira+Code:wght@400;600;700&family=Inter:ital,wght@0,400;0,600;0,700;0,800;1,400;1,600;1,700;1,800&family=JetBrains+Mono:ital,wght@0,400;0,600;0,700;0,800;1,400;1,600;1,700;1,800&family=Merriweather:ital,wght@0,400;0,700;1,400;1,700&family=Montserrat:ital,wght@0,400;0,600;0,700;0,800;1,400;1,600;1,700;1,800&family=Oswald:wght@400;600;700&family=Patrick+Hand&family=Playfair+Display:ital,wght@0,400;0,600;0,700;0,800;1,400;1,600;1,700;1,800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:ital,wght@0,400;0,600;0,700;0,800;1,400;1,600;1,700;1,800&family=Roboto:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var accents = {
+            "midnight-gold": "#F5D66E",
+            "ocean-blue": "#3B82F6",
+            "royal-purple": "#A78BFA",
+            "rose-pink": "#F472B6",
+            "emerald-green": "#34D399",
+            "crimson-red": "#F87171",
+            "cyber-cyan": "#22D3EE",
+            "sunset-orange": "#FB923C",
+            "lavender": "#C4B5FD",
+            "silver-grey": "#A1A1AA"
+          };
+          var uid = localStorage.getItem("vr_theme_last_user");
+          var raw = (uid && localStorage.getItem("vr_theme_pref:" + uid)) || localStorage.getItem("vr_theme_pref");
+          var pref = raw ? JSON.parse(raw) : {};
+          var mode = pref.mode === "light" || pref.mode === "dark" || pref.mode === "system" ? pref.mode : "dark";
+          var resolved = mode === "system"
+            ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+            : mode;
+          var hex = (pref.themeId === "custom" && /^#[0-9a-fA-F]{6}$/.test(pref.customAccent || ""))
+            ? pref.customAccent.toUpperCase()
+            : (accents[pref.themeId] || "#F5D66E");
+          var n = parseInt(hex.slice(1), 16);
+          var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+          var root = document.documentElement;
+          root.dataset.themeMode = resolved;
+          root.dataset.themePreferenceMode = mode;
+          root.dataset.themeId = pref.themeId || "midnight-gold";
+          root.style.colorScheme = resolved;
+          root.style.setProperty("--accent-color", hex);
+          root.style.setProperty("--accent-rgb", r + ", " + g + ", " + b);
+          root.style.setProperty("--vr-accent", hex);
+          if (resolved === "light") {
+            root.style.setProperty("--app-background", "#F4F5F7");
+            root.style.setProperty("--sidebar-background", "#FFFFFF");
+            root.style.setProperty("--card-background", "#FFFFFF");
+            root.style.setProperty("--secondary-background", "#ECEEF2");
+            root.style.setProperty("--primary-text", "#111827");
+            root.style.setProperty("--secondary-text", "#4B5563");
+            root.style.setProperty("--muted-text", "#6B7280");
+            root.style.setProperty("--border-color", "#D1D5DB");
+            root.style.setProperty("--vr-bg", "#F4F5F7");
+            root.style.setProperty("--vr-sidebar", "#FFFFFF");
+            root.style.setProperty("--vr-card", "#FFFFFF");
+            root.style.setProperty("--vr-surface", "#ECEEF2");
+            root.style.setProperty("--vr-border", "#D1D5DB");
+            root.style.setProperty("--vr-text", "#111827");
+          } else {
+            root.style.setProperty("--app-background", "#080808");
+            root.style.setProperty("--sidebar-background", "#050505");
+            root.style.setProperty("--card-background", "#202020");
+            root.style.setProperty("--secondary-background", "#292929");
+            root.style.setProperty("--primary-text", "#FFFFFF");
+            root.style.setProperty("--secondary-text", "#A3A3A3");
+            root.style.setProperty("--muted-text", "#737373");
+            root.style.setProperty("--border-color", "#303030");
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

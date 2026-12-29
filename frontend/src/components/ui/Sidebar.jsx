@@ -27,7 +27,8 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
     <>
       {/* Desktop fixed sidebar */}
       <aside
-        className={`hidden md:fixed md:inset-y-0 md:left-0 z-40 h-screen flex-col border-r border-[#303030] bg-[#050505] transition-all duration-300 md:flex ${collapsed ? "w-16" : "w-64"}`}
+        style={{ backgroundColor: "var(--sidebar-background)", borderColor: "var(--border-color)" }}
+        className={`hidden md:fixed md:inset-y-0 md:left-0 z-40 h-screen flex-col border-r transition-all duration-300 md:flex ${collapsed ? "w-16" : "w-64"}`}
       >
         <div className={`flex h-14 items-center border-b border-[#303030] ${collapsed ? "justify-center px-2" : "gap-3 px-4"}`}>
           <Link to="/" className="flex items-center justify-center w-8 h-8 shrink-0">
@@ -88,7 +89,8 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
       {/* Mobile sidebar */}
       {mobileOpen && (
         <aside
-          className="fixed left-0 top-0 z-[51] flex h-full w-72 flex-col border-r border-[#303030] bg-[#050505] shadow-2xl transform transition-transform duration-300 translate-x-0 md:hidden"
+          style={{ backgroundColor: "var(--sidebar-background)", borderColor: "var(--border-color)" }}
+          className="fixed left-0 top-0 z-[51] flex h-full w-72 flex-col border-r shadow-2xl transform transition-transform duration-300 translate-x-0 md:hidden"
         >
           <div className="flex items-center justify-between h-14 px-4 border-b border-[#303030]">
             <Link to="/" className="flex items-center gap-2">

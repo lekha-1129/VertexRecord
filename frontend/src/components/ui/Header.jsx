@@ -13,7 +13,8 @@ export default function Header({ immersive = false, onMenuToggle, onMobileMenuTo
 
   return (
     <header
-      className={`sticky top-0 z-30 w-full border-b border-[#303030] bg-[#050505]/90 backdrop-blur-xl transition-all duration-200 ${immersive ? "h-[3rem] border-0 px-3 py-1.5" : "px-5 py-3"}`}
+      style={{ backgroundColor: "var(--header-background)", borderColor: "var(--border-color)" }}
+      className={`sticky top-0 z-30 w-full border-b backdrop-blur-xl transition-all duration-200 ${immersive ? "h-[3rem] border-0 px-3 py-1.5" : "px-5 py-3"}`}
     >
       <div className={`flex w-full items-center justify-between gap-4 transition-all duration-200 ${immersive ? "px-3 py-1.5" : "px-5 py-3"}`}>
         {/* Left: Menu toggle + Breadcrumb / page title */}

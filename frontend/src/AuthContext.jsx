@@ -11,6 +11,7 @@ function mapSupabaseUser(sbUser) {
     id: sbUser.id,
     email: sbUser.email,
     full_name: sbUser.user_metadata?.full_name || sbUser.email?.split("@")[0] || "",
+    theme_preferences: sbUser.user_metadata?.theme_preferences || null,
   };
 }
 

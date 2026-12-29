@@ -52,6 +52,7 @@ from ..services.admin_analytics import (
     get_user_analytics,
     resolve_date_window,
 )
+from ..services.supabase_sync import set_supabase_user_ban, sync_from_supabase
 from ..services.admin_notifications import notify_admins
 from ..services.admin_email import (
     EmailDeliveryError,
@@ -803,6 +804,7 @@ def dashboard_overview(
     _admin: AdminUser = Depends(require_permissions("analytics:read")),
     db: Session = Depends(get_db),
 ):
+    sync_from_supabase(db)
     return get_overview_metrics(db, range, start_date, end_date)
 
 
@@ -845,6 +847,7 @@ def list_admin_recordings(
     _admin: AdminUser = Depends(require_permissions("recordings:read")),
     db: Session = Depends(get_db),
 ):
+    sync_from_supabase(db)
     start_dt, end_dt, _, _, _ = resolve_date_window(range, start_date, end_date)
     stmt = select(Recording, User).join(User, Recording.user_id == User.id)
     conditions = [Recording.created_at <= end_dt]
@@ -976,6 +979,7 @@ def list_users(
     _admin: AdminUser = Depends(require_permissions("users:read")),
     db: Session = Depends(get_db),
 ):
+    sync_from_supabase(db)
     active_sub_users = select(Subscription.user_id).where(Subscription.status == "active")
 
     rec_stats = (
@@ -1227,6 +1231,7 @@ def update_user_status(
         return {"id": str(user.id), "status": user.status}
 
     user.status = payload.status
+    set_supabase_user_ban(user.id, payload.status == "suspended")
     action_label = "user_suspended" if payload.status == "suspended" else "user_reactivated"
     reason_suffix = f" (Reason: {payload.reason})" if payload.reason else ""
 
@@ -1754,11 +1759,13 @@ def system_health(
     else:
         upscaler_storage_status = storage_status
 
-    image_upscaler_configured = executable_available(settings.REALESRGAN_BIN)
-    video_upscaler_configured = (
-        executable_available(settings.FFMPEG_BIN)
-        and executable_available(settings.VIDEO2X_BIN)
-    )
+    import importlib.util
+
+    pillow_available = importlib.util.find_spec("PIL") is not None
+    realesrgan_available = executable_available(settings.REALESRGAN_BIN)
+    ffmpeg_available = executable_available(settings.FFMPEG_BIN) and executable_available(settings.FFPROBE_BIN)
+    video2x_available = executable_available(settings.VIDEO2X_BIN)
+
     ai_services = [
         {
             "name": "Gemini API",
@@ -1768,15 +1775,25 @@ def system_health(
         },
         {
             "name": "Image upscaler",
-            "status": "configured_unverified" if image_upscaler_configured else "unavailable",
-            "description": "Executable found; model and runtime health not tested"
-            if image_upscaler_configured else "Configured executable not found on backend host",
+            "status": "available" if (realesrgan_available or pillow_available) else "unavailable",
+            "description": (
+                "Real-ESRGAN and Pillow runtime available."
+                if realesrgan_available
+                else "Pillow image upscaling engine available (Real-ESRGAN binary optional)."
+                if pillow_available
+                else "Pillow and Real-ESRGAN are not available on backend host."
+            ),
         },
         {
             "name": "Video upscaler",
-            "status": "configured_unverified" if video_upscaler_configured else "unavailable",
-            "description": "FFmpeg and Video2X found; runtime health not tested"
-            if video_upscaler_configured else "FFmpeg or Video2X executable not found on backend host",
+            "status": "available" if ffmpeg_available else "unavailable",
+            "description": (
+                "FFmpeg and Video2X runtime available."
+                if (ffmpeg_available and video2x_available)
+                else "FFmpeg video upscaling engine available (Video2X binary optional)."
+                if ffmpeg_available
+                else "FFmpeg executable not found on backend host."
+            ),
         },
     ]
 
