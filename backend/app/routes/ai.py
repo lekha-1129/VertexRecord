@@ -369,7 +369,7 @@ def _synthesize_gemini_tts_pcm(text: str, voice_name: str) -> bytes:
     return _call_gemini_with_fallback(
         [settings.GEMINI_TTS_MODEL, *TTS_FALLBACK_MODELS],
         payload,
-        timeout=90,
+        timeout=25,
         validate_resp=_extract_audio_bytes,
     )
 

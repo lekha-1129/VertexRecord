@@ -1140,7 +1140,7 @@ export default function VideoEditor({
           transcriptHint: aiState.transcriptHint || "",
           frames,
         },
-        { timeout: 120000 }
+        { timeout: 180000 }
       );
       const beats = res.data?.beats;
       if (!Array.isArray(beats) || beats.length === 0) {
@@ -1218,7 +1218,7 @@ export default function VideoEditor({
           voiceName: aiState.voiceName,
           paceMode: aiState.paceMode,
         },
-        { timeout: 120000 }
+        { timeout: 180000 }
       );
       const { audioBase64, beatTimings, provider } = res.data || {};
       if (!audioBase64) throw new Error("No voiceover audio returned");
